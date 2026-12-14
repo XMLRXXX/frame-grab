@@ -185,13 +185,15 @@
     backdrop-filter:blur(10px);box-shadow:0 16px 40px -16px #000}
   .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
 
+  #batchRunBtn.cancelling{background:linear-gradient(135deg,#b3443b,#d9614f);border-color:transparent;box-shadow:none;color:#fff}
+
 </style>
 </head>
 <body>
 
   <header class="appbar">
     <div class="brand"><span class="mark"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/></svg></span><span>视频抽帧</span><span class="en">FrameGrab</span></div>
-    <div class="meta"><span class="pill dot">本地处理</span><span class="pill">v1.0.0</span></div>
+    <div class="meta"><span class="pill dot">本地处理</span><span class="pill" id="verChip">v1.5.0</span></div>
   </header>
 
   <div class="features">
@@ -418,12 +420,15 @@
 
   // 状态变量
   let videoFile = null;
+  let videoSrcUrl = null;
   let duration = 0;
   let currentFps = 30;
   let currentMode = 'sec';
   let currentFormat = 'image/png';
   let capturedFrames = []; // { id, blob, url, time, frameNum, isSelected }
   let frameIdCounter = 0;
+  let batchRunning = false;
+  let cancelBatch = false;
 
   // 工具函数
   function formatTime(seconds) {
@@ -433,10 +438,10 @@
     return `${m}:${String(s).padStart(2, '0')}.${String(ms).padStart(3, '0')}`;
   }
 
-  function showToast(msg) {
+  function showToast(msg, ms) {
     toast.textContent = msg;
     toast.classList.add('show');
-    setTimeout(() => toast.classList.remove('show'), 2000);
+    setTimeout(() => toast.classList.remove('show'), ms || 2000);
   }
 
   function updateFPS() {
@@ -460,7 +465,19 @@
     videoFile = file;
     videoName.textContent = file.name;
     
+    if (videoSrcUrl) { URL.revokeObjectURL(videoSrcUrl); videoSrcUrl = null; }
     const url = URL.createObjectURL(file);
+    videoSrcUrl = url;
+    videoPlayer.onerror = () => {
+      const code = videoPlayer.error ? videoPlayer.error.code : 0;
+      videoFile = null;
+      dropzone.style.display = 'flex';
+      playerArea.style.display = 'none';
+      resultsSection.style.display = 'none';
+      showToast(code === 4
+        ? '这个视频的编码浏览器解不开：常见于 iPhone 的 HEVC/H.265，或 MKV / AVI 封装。先转成 H.264 的 MP4 再拖进来。'
+        : '视频读取失败，文件可能已损坏或格式不受支持。', 6000);
+    };
     videoPlayer.src = url;
     
     dropzone.style.display = 'none';
@@ -502,6 +519,32 @@
   // 时间跳转
   function seekTo(time) {
     videoPlayer.currentTime = Math.max(0, Math.min(duration, time));
+  }
+
+  // 等这一帧真正画到屏幕上（seeked 之后画面有时还是上一帧）
+  function waitPainted(timeout) {
+    return new Promise(res => {
+      let done = false;
+      const fin = () => { if (done) return; done = true; clearTimeout(timer); res(); };
+      const timer = setTimeout(fin, timeout || 600);
+      if (typeof videoPlayer.requestVideoFrameCallback === 'function') {
+        videoPlayer.requestVideoFrameCallback(() => fin());
+      } else {
+        requestAnimationFrame(() => requestAnimationFrame(fin));
+      }
+    });
+  }
+
+  // 跳到指定时间并确保画面已经换成目标帧
+  function seekAndPaint(t) {
+    return new Promise(res => {
+      let done = false;
+      const fin = () => { if (done) return; done = true; videoPlayer.removeEventListener('seeked', onSeeked); clearTimeout(timer); res(); };
+      const onSeeked = () => { waitPainted(600).then(fin); };
+      videoPlayer.addEventListener('seeked', onSeeked);
+      const timer = setTimeout(fin, 3000);
+      videoPlayer.currentTime = Math.max(0, Math.min(duration, t));
+    });
   }
 
   function stepFrame(dir) {
@@ -560,7 +603,8 @@
     
     // 防止频繁截取导致卡顿
     btnCapture.disabled = true;
-    
+    await waitPainted(400);
+
     const time = videoPlayer.currentTime;
     const frameNum = Math.floor(time * currentFps) + 1;
     
@@ -768,6 +812,7 @@
 
   // 批量执行
   batchRunBtn.onclick = async () => {
+    if (batchRunning) { cancelBatch = true; batchRunBtn.textContent = '正在取消…'; return; }
     if (!videoFile) return;
     
     const val = intervalInput.value;
@@ -794,21 +839,22 @@
       if (!confirm(`即将提取 ${times.length} 帧，这可能会占用较多内存，确定继续吗？`)) return;
     }
 
-    batchRunBtn.disabled = true;
-    batchRunBtn.textContent = '正在提取...';
+    batchRunning = true;
+    cancelBatch = false;
+    batchRunBtn.classList.add('cancelling');
+    batchRunBtn.textContent = `取消 (0/${times.length})`;
 
     // 保存当前时间
     const originalTime = videoPlayer.currentTime;
     videoPlayer.pause();
 
+    let doneCount = 0;
     for (let i = 0; i < times.length; i++) {
-      videoPlayer.currentTime = times[i];
-      // 等待跳转完成
-      await new Promise(r => {
-        const onSeeked = () => { videoPlayer.removeEventListener('seeked', onSeeked); r(); };
-        videoPlayer.addEventListener('seeked', onSeeked);
-      });
-      
+      if (cancelBatch) break;
+      batchRunBtn.textContent = `取消 (${i + 1}/${times.length})`;
+      await seekAndPaint(times[i]);
+      if (cancelBatch) break;
+
       // 提取画面
       let targetW = videoPlayer.videoWidth;
       let targetH = videoPlayer.videoHeight;
@@ -819,10 +865,11 @@
           targetW = maxW;
         }
       }
+      if (!targetW || !targetH) continue;
       const canvas = document.createElement('canvas');
       canvas.width = targetW; canvas.height = targetH;
       canvas.getContext('2d').drawImage(videoPlayer, 0, 0, targetW, targetH);
-      
+
       const blob = await new Promise(res => canvas.toBlob(res, currentFormat, 0.92));
       if (blob) {
         const ext = currentFormat === 'image/png' ? 'png' : (currentFormat === 'image/jpeg' ? 'jpg' : 'webp');
@@ -833,14 +880,20 @@
           time: times[i], frameNum, name, isSelected: true
         });
         addTimelineDot(times[i]);
+        doneCount++;
+        // 每 10 帧刷新一次预览，长视频不会看着像卡死
+        if (i % 10 === 9) { renderFrames(); await new Promise(r => setTimeout(r, 0)); }
       }
     }
 
     renderFrames();
     videoPlayer.currentTime = originalTime;
-    batchRunBtn.disabled = false;
+    batchRunning = false;
+    batchRunBtn.classList.remove('cancelling');
     batchRunBtn.textContent = '+ 批量添加帧';
-    showToast(`批量提取完成，共 ${times.length} 帧`);
+    showToast(cancelBatch
+      ? `已取消，这次提取了 ${doneCount} 帧`
+      : `批量提取完成，共 ${doneCount} 帧`);
   };
 
   // 格式设置
@@ -879,5 +932,6 @@
   };
 
 </script>
+<script src="about.js"></script>
 </body>
 </html>
