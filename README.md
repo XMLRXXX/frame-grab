@@ -28,14 +28,16 @@ Windows 单文件 exe，6.0MB。拖进去就能用，不装运行库。
 ## 安装
 
 1. 下载 [FrameGrab.exe](https://github.com/XMLRXXX/frame-grab/releases/latest/download/FrameGrab.exe)
-2. **右键 → 属性 → 勾上「解除锁定」→ 确定**（不勾的话每次双击都会弹「无法验证发布者」，默认按钮还是取消）
+2. **右键 → 属性 → 勾上「解除锁定」→ 确定**（不勾的话每次双击都弹「无法验证发布者」，默认按钮还是取消）
 3. 双击
 
-窗口是自己的：没有地址栏，图标、标题、窗口大小都是这个程序的，关掉窗口进程就退。
+窗口没有地址栏，走的是系统 Edge / Chrome 的「应用模式」。Win10 / Win11 自带 Edge，不用另外装。
 
-没买代码签名证书，所以 Windows 会提示"未知发布者"，这是正常的，不是报错。
+没买代码签名证书，Windows 提示"未知发布者"是正常的。
 
-双击没反应的话，看 `%LOCALAPPDATA%\TinyTools\FrameGrab\run.log`。
+机器上既没有 Edge 也没有 Chrome，会自动用默认浏览器打开，功能一样。启动 8 秒还没出窗口也会自动转过去，不会出现双击没反应。
+
+真出问题看 `%LOCALAPPDATA%\TinyTools\FrameGrab\run.log`。
 
 ## 用法
 
@@ -68,9 +70,9 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
 
 `-H=windowsgui` 是为了不弹黑窗口，出错时改用系统弹窗。
 
-结构：`embed` 把 `web/` 打进二进制，进程里起一个只监听 `127.0.0.1` 的 HTTP 服务，再用 WebView2 开窗口。
+结构：`embed` 把 `web/` 打进二进制，进程里起一个只监听 `127.0.0.1` 的 HTTP 服务，再用 Edge 的 `--app` 打开，所以窗口没有地址栏。
 
-启动顺序有三层：先查注册表看有没有 WebView2 运行时，有就在本进程里开窗口；没有就用 Edge / Chrome 的 `--app`；再没有就用默认浏览器。十秒还没看到窗口，会自动把页面丢给默认浏览器，不会出现点了没反应。
+浏览器的启动进程退出后服务不跟着退，继续给页面供数据，页面不再请求 60 秒后才结束。启动 8 秒还没收到任何页面请求，就直接交给默认浏览器。
 
 ## License
 
