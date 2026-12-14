@@ -4,13 +4,13 @@
       "Major": 1,
       "Minor": 5,
       "Patch": 2,
-      "Build": 1
+      "Build": 2
     },
     "ProductVersion": {
       "Major": 1,
       "Minor": 5,
       "Patch": 2,
-      "Build": 1
+      "Build": 2
     },
     "FileFlagsMask": "63",
     "FileFlags": "0",
@@ -22,12 +22,12 @@
     "Comments": "视频抽帧工具",
     "CompanyName": "TinyTools",
     "FileDescription": "FrameGrab 视频抽帧",
-    "FileVersion": "1.5.2.1",
+    "FileVersion": "1.5.2.2",
     "InternalName": "FrameGrab",
     "LegalCopyright": "Copyright (C) 2026 TinyTools",
     "OriginalFilename": "FrameGrab.exe",
     "ProductName": "FrameGrab",
-    "ProductVersion": "1.5.2.1"
+    "ProductVersion": "1.5.2.2"
   },
   "VarFileInfo": {
     "Translation": {

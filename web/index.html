@@ -77,6 +77,7 @@
   .video-wrapper{background:#000;position:relative;display:flex;justify-content:center;align-items:center;
     min-height:300px;max-height:520px}
   video{max-width:100%;max-height:520px;display:block}
+  #ffImg{max-width:100%;max-height:520px;display:none}
   .time-overlay{position:absolute;left:16px;bottom:16px;background:rgba(6,10,16,.72);
     backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,.08);color:#d7f6fb;
     padding:4px 11px;border-radius:999px;font-size:12px;font-family:ui-monospace,Consolas,monospace}
@@ -193,7 +194,7 @@
 
   <header class="appbar">
     <div class="brand"><span class="mark"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/></svg></span><span>视频抽帧</span><span class="en">FrameGrab</span></div>
-    <div class="meta"><span class="pill dot">本地处理</span><span class="pill" id="verChip">v1.5.2.1</span></div>
+    <div class="meta"><span class="pill dot">本地处理</span><span class="pill" id="verChip">v1.5.2.2</span></div>
   </header>
 
   <div class="features">
@@ -214,7 +215,7 @@
             <svg viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/><path d="M9 9l6 3-6 3V9z"/></svg>
           </div>
           <h2>点击或拖拽视频到此处</h2>
-          <p>支持 MP4, WebM 等主流格式，处理过程完全本地化</p>
+          <p>MP4 / WebM 直接播；MKV / AVI / HEVC / ProRes 自动切内置 ffmpeg</p>
           <button class="btn-upload" id="uploadBtn">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg>
             选择视频
@@ -230,6 +231,7 @@
           </div>
           <div class="video-wrapper">
             <video id="videoPlayer" controls crossorigin="anonymous"></video>
+            <img id="ffImg" alt="">
             <div class="time-overlay" id="overlayTime">0:00.000 - 1 帧</div>
           </div>
 
@@ -420,6 +422,11 @@
 
   // 状态变量
   let videoFile = null;
+  let videoReady = false;       // 有文件可以抽帧（系统播放器或 ffmpeg 都算）
+  let curPath = null;           // 系统对话框选中的绝对路径；拖进来的拿不到
+  let ffMode = false;           // 走内置 ffmpeg：没有实时播放，只能看单帧
+  let ffW = 0, ffH = 0, curTime = 0, ffSeq = 0, ffUrl = null, ffTimer = null;
+  const ffImg = document.getElementById('ffImg');
   let videoSrcUrl = null;
   let duration = 0;
   let currentFps = 30;
@@ -450,7 +457,13 @@
   }
 
   // 初始化/加载视频
-  uploadBtn.onclick = () => fileInput.click();
+  uploadBtn.onclick = async () => {
+    try {
+      const r = await fetch('/__api/pick', {method:'POST'});
+      const j = await r.json();
+      if (j && j.path) loadPath(j.path);
+    } catch(e) { fileInput.click(); }   // 没有原生对话框就退回浏览器选择
+  };
   dropzone.ondragover = (e) => { e.preventDefault(); dropzone.classList.add('dragover'); };
   dropzone.ondragleave = () => dropzone.classList.remove('dragover');
   dropzone.ondrop = (e) => {
@@ -460,47 +473,100 @@
   };
   fileInput.onchange = (e) => { if (e.target.files.length) handleFile(e.target.files[0]); };
 
+  function resetPlayerForNewFile(){
+    ffMode = false; ffW = 0; ffH = 0; curTime = 0; duration = 0; videoReady = false;
+    ffImg.style.display = 'none';
+    videoPlayer.style.display = 'block';
+    playerArea.style.display = 'flex';
+    resultsSection.style.display = 'block';
+    dropzone.style.display = 'none';
+    batchRunBtn.disabled = false;
+    clearAllFrames();
+  }
+
+  // 拖拽 / 浏览器选择：拿不到真实路径，先让系统播放器试
   function handleFile(file) {
-    if (!file.type.startsWith('video/')) return showToast('请上传视频文件');
+    const okName = /\.(mp4|mkv|mov|avi|wmv|flv|ts|m2ts|m4v|webm|mpg|mpeg|rmvb)$/i.test(file.name);
+    if (!file.type.startsWith('video/') && !okName) return showToast('请选择视频文件');
+    curPath = null;
     videoFile = file;
     videoName.textContent = file.name;
-    
     if (videoSrcUrl) { URL.revokeObjectURL(videoSrcUrl); videoSrcUrl = null; }
-    const url = URL.createObjectURL(file);
-    videoSrcUrl = url;
+    videoSrcUrl = URL.createObjectURL(file);
+    resetPlayerForNewFile();
+    loadVideoUrl(videoSrcUrl);
+  }
+
+  // 系统对话框选的：有绝对路径，系统播放器不行就交给 ffmpeg
+  function loadPath(path){
+    curPath = path;
+    videoFile = {name: path.split(/[\\/]/).pop()};
+    videoName.textContent = videoFile.name;
+    if (videoSrcUrl) { URL.revokeObjectURL(videoSrcUrl); videoSrcUrl = null; }
+    resetPlayerForNewFile();
+    loadVideoUrl('/media?p=' + encodeURIComponent(path));
+  }
+
+  let metaTimer = null;
+  function loadVideoUrl(url){
     videoPlayer.onerror = () => {
-      const code = videoPlayer.error ? videoPlayer.error.code : 0;
-      videoFile = null;
+      if (curPath) { fallbackFFmpeg('系统播放器解不开这个格式'); return; }
+      videoFile = null; videoReady = false;
       dropzone.style.display = 'flex';
       playerArea.style.display = 'none';
       resultsSection.style.display = 'none';
-      showToast(code === 4
-        ? '这个视频的编码浏览器解不开：常见于 iPhone 的 HEVC/H.265，或 MKV / AVI 封装。先转成 H.264 的 MP4 再拖进来。'
-        : '视频读取失败，文件可能已损坏或格式不受支持。', 6000);
+      showToast('这个格式浏览器解不开（常见 HEVC / MKV / AVI）。点「选择视频」用系统对话框重新选一次，就能交给内置 ffmpeg。', 7000);
+    };
+    videoPlayer.onloadedmetadata = () => {
+      clearTimeout(metaTimer);
+      duration = videoPlayer.duration;
+      curTime = 0; videoReady = true;
+      videoMeta.textContent = `${videoPlayer.videoWidth} × ${videoPlayer.videoHeight} · ${formatTime(duration)}`;
+      updateUI(); updateEstimate();
     };
     videoPlayer.src = url;
-    
-    dropzone.style.display = 'none';
-    playerArea.style.display = 'flex';
-    resultsSection.style.display = 'block';
-    batchRunBtn.disabled = false;
-    
-    // 清空之前的数据
-    clearAllFrames();
-    
-    videoPlayer.onloadedmetadata = () => {
-      duration = videoPlayer.duration;
-      videoMeta.textContent = `${videoPlayer.videoWidth} × ${videoPlayer.videoHeight} · ${formatTime(duration)}`;
-      updateUI();
-      updateEstimate();
-    };
+    clearTimeout(metaTimer);
+    metaTimer = setTimeout(() => {          // 有的封装不报错，只是卡住
+      if (!videoReady && duration === 0 && curPath) fallbackFFmpeg('系统播放器读不了这个封装');
+    }, 2600);
+  }
+
+  // 切到内置 ffmpeg：页面上没有视频流，只有一张随光标变的静帧
+  async function fallbackFFmpeg(reason){
+    clearTimeout(metaTimer);
+    try { videoPlayer.pause(); } catch(e) {}
+    videoPlayer.removeAttribute('src');
+    videoPlayer.load();
+    showToast((reason || '换内置 ffmpeg 试试') + '…', 2500);
+    try {
+      const r = await fetch('/__api/probe', {method:'POST', headers:{'Content-Type':'application/json'},
+                                            body: JSON.stringify({path: curPath})});
+      const info = await r.json();
+      if (!info.ok) { showToast('这个文件读不了：' + (info.err || '未知原因'), 6000); return; }
+      ffMode = true;
+      ffW = info.w; ffH = info.h;
+      duration = info.duration; curTime = 0; videoReady = true;
+      videoPlayer.style.display = 'none';
+      ffImg.style.display = 'block';
+      videoMeta.textContent = `${ffW} × ${ffH} · ${formatTime(duration)} · 内置 ffmpeg 解码`;
+      showToast('已用内置 ffmpeg 解码：没有实时播放，拖时间轴或按 ← / → 看单帧', 5000);
+      await seekAndPaint(0);
+      updateUI(); updateEstimate();
+    } catch(e) {
+      showToast('调用内置 ffmpeg 失败：' + e.message, 6000);
+    }
+  }
+
+  function sourceEl(){ return ffMode ? ffImg : videoPlayer; }
+  function sourceDims(){
+    if (ffMode) return {w: ffImg.naturalWidth || ffW, h: ffImg.naturalHeight || ffH};
+    return {w: videoPlayer.videoWidth, h: videoPlayer.videoHeight};
   }
 
   // 核心更新 UI
   function updateUI() {
-    if (!videoPlayer.duration) return;
-    const time = videoPlayer.currentTime;
-    duration = videoPlayer.duration;
+    if (!duration) return;
+    const time = ffMode ? curTime : videoPlayer.currentTime;
     
     // 时间与帧数
     const currentFrameNum = Math.floor(time * currentFps) + 1;
@@ -518,7 +584,15 @@
 
   // 时间跳转
   function seekTo(time) {
-    videoPlayer.currentTime = Math.max(0, Math.min(duration, time));
+    time = Math.max(0, Math.min(duration, time));
+    if (ffMode) {
+      curTime = time;
+      updateUI();
+      clearTimeout(ffTimer);
+      ffTimer = setTimeout(() => seekAndPaint(time), 90);   // 拖时间轴时别每像素都发一次请求
+      return;
+    }
+    videoPlayer.currentTime = time;
   }
 
   // 等这一帧真正画到屏幕上（seeked 之后画面有时还是上一帧）
@@ -537,6 +611,21 @@
 
   // 跳到指定时间并确保画面已经换成目标帧
   function seekAndPaint(t) {
+    if (ffMode) {
+      curTime = Math.max(0, Math.min(duration, t));
+      const seq = ++ffSeq;
+      const w = sizeSelect.value !== 'original' ? (parseInt(sizeSelect.value) || 1920) : 1920;
+      return fetch(`/__api/frame?p=${encodeURIComponent(curPath)}&t=${curTime.toFixed(3)}&w=${w}`)
+        .then(r => r.ok ? r.blob() : null)
+        .then(blob => new Promise(res => {
+          if (!blob || seq !== ffSeq) { res(); return; }
+          if (ffUrl) URL.revokeObjectURL(ffUrl);
+          ffUrl = URL.createObjectURL(blob);
+          ffImg.onload = ffImg.onerror = () => { updateUI(); res(); };
+          ffImg.src = ffUrl;
+        }))
+        .catch(() => {});
+    }
     return new Promise(res => {
       let done = false;
       const fin = () => { if (done) return; done = true; videoPlayer.removeEventListener('seeked', onSeeked); clearTimeout(timer); res(); };
@@ -548,10 +637,10 @@
   }
 
   function stepFrame(dir) {
-    seekTo(videoPlayer.currentTime + (dir * (1 / currentFps)));
+    seekTo((ffMode ? curTime : videoPlayer.currentTime) + (dir * (1 / currentFps)));
   }
   function stepSecond(dir) {
-    seekTo(videoPlayer.currentTime + dir);
+    seekTo((ffMode ? curTime : videoPlayer.currentTime) + dir);
   }
 
   // 绑定控制台按钮
@@ -578,7 +667,7 @@
   document.addEventListener('keydown', (e) => {
     // 排除输入框
     if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
-    if (!videoFile) return;
+    if (!videoReady) return;
 
     if (e.key === 'ArrowLeft') {
       e.preventDefault();
@@ -599,18 +688,19 @@
 
   // 截图逻辑
   async function captureCurrentFrame() {
-    if (!videoFile) return;
+    if (!videoReady) return;
     
     // 防止频繁截取导致卡顿
     btnCapture.disabled = true;
     await waitPainted(400);
 
-    const time = videoPlayer.currentTime;
+    const time = ffMode ? curTime : videoPlayer.currentTime;
     const frameNum = Math.floor(time * currentFps) + 1;
     
     // 尺寸计算
-    let targetW = videoPlayer.videoWidth;
-    let targetH = videoPlayer.videoHeight;
+    const dims = sourceDims();
+    let targetW = dims.w;
+    let targetH = dims.h;
     if (sizeSelect.value !== 'original') {
       const maxW = parseInt(sizeSelect.value);
       if (targetW > maxW) {
@@ -623,7 +713,7 @@
     canvas.width = targetW;
     canvas.height = targetH;
     const ctx = canvas.getContext('2d');
-    ctx.drawImage(videoPlayer, 0, 0, targetW, targetH);
+    ctx.drawImage(sourceEl(), 0, 0, targetW, targetH);
 
     const blob = await new Promise(res => canvas.toBlob(res, currentFormat, 0.92));
     if (blob) {
@@ -813,7 +903,7 @@
   // 批量执行
   batchRunBtn.onclick = async () => {
     if (batchRunning) { cancelBatch = true; batchRunBtn.textContent = '正在取消…'; return; }
-    if (!videoFile) return;
+    if (!videoReady) return;
     
     const val = intervalInput.value;
     let times = [];
@@ -845,8 +935,8 @@
     batchRunBtn.textContent = `取消 (0/${times.length})`;
 
     // 保存当前时间
-    const originalTime = videoPlayer.currentTime;
-    videoPlayer.pause();
+    const originalTime = ffMode ? curTime : videoPlayer.currentTime;
+    if (!ffMode) videoPlayer.pause();
 
     let doneCount = 0;
     for (let i = 0; i < times.length; i++) {
@@ -856,8 +946,9 @@
       if (cancelBatch) break;
 
       // 提取画面
-      let targetW = videoPlayer.videoWidth;
-      let targetH = videoPlayer.videoHeight;
+      const dims = sourceDims();
+      let targetW = dims.w;
+      let targetH = dims.h;
       if (sizeSelect.value !== 'original') {
         const maxW = parseInt(sizeSelect.value);
         if (targetW > maxW) {
@@ -868,7 +959,7 @@
       if (!targetW || !targetH) continue;
       const canvas = document.createElement('canvas');
       canvas.width = targetW; canvas.height = targetH;
-      canvas.getContext('2d').drawImage(videoPlayer, 0, 0, targetW, targetH);
+      canvas.getContext('2d').drawImage(sourceEl(), 0, 0, targetW, targetH);
 
       const blob = await new Promise(res => canvas.toBlob(res, currentFormat, 0.92));
       if (blob) {
@@ -887,7 +978,8 @@
     }
 
     renderFrames();
-    videoPlayer.currentTime = originalTime;
+    if (ffMode) { curTime = originalTime; seekAndPaint(originalTime); }
+    else videoPlayer.currentTime = originalTime;
     batchRunning = false;
     batchRunBtn.classList.remove('cancelling');
     batchRunBtn.textContent = '+ 批量添加帧';

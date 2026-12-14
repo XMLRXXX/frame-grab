@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -105,6 +106,65 @@ func main() {
 		_ = json.NewDecoder(io.LimitReader(r.Body, 512)).Decode(&req)
 		openPath(req.Target)
 		w.WriteHeader(http.StatusNoContent)
+	})
+	// 用系统对话框选文件：拖进来的文件拿不到完整路径，内置 ffmpeg 需要路径
+	mux.HandleFunc("/__api/pick", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(map[string]string{"path": pickFile()})
+	})
+	// 把本地文件交给网页里的 <video>，支持 Range，能拖进度
+	mux.HandleFunc("/media", func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Query().Get("p")
+		if p == "" {
+			http.Error(w, "missing p", http.StatusBadRequest)
+			return
+		}
+		st, err := os.Stat(p)
+		if err != nil || st.IsDir() {
+			http.Error(w, "file not found", http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		http.ServeFile(w, r, p)
+	})
+	// 探一下时长 / 分辨率 / 编码，决定要不要走内置 ffmpeg
+	mux.HandleFunc("/__api/probe", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		var req struct {
+			Path string `json:"path"`
+		}
+		_ = json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req)
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(probeMedia(req.Path))
+	})
+	// 取某一秒的一帧（JPEG），给不支持的文件用
+	mux.HandleFunc("/__api/frame", func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Query().Get("p")
+		ts := r.URL.Query().Get("t")
+		ws := r.URL.Query().Get("w")
+		if p == "" {
+			http.Error(w, "missing p", http.StatusBadRequest)
+			return
+		}
+		t, _ := strconv.ParseFloat(ts, 64)
+		wpx, _ := strconv.Atoi(ws)
+		b, err := frameJPEG(p, t, wpx)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "image/jpeg")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write(b)
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		lastHit.Store(time.Now().UnixNano())
