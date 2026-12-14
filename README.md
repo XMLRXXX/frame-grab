@@ -2,7 +2,7 @@
 
 把视频拆成一帧一帧的图片，不糊、不带进度条、不用手动暂停。一次能排一批视频，跑完各自打一个 ZIP。
 
-Windows 单文件 exe，约 93MB（里面塞了一份 ffmpeg，见下面「内置 ffmpeg」）。双击就能用，不装运行库。
+Windows 单文件 exe，约 97MB（里面塞了一份 ffmpeg，见下面「内置 ffmpeg」）。双击就能用，不装运行库。
 
 [![release](https://img.shields.io/github/v/release/XMLRXXX/frame-grab?label=release)](https://github.com/XMLRXXX/frame-grab/releases/latest)
 [![downloads](https://img.shields.io/github/downloads/XMLRXXX/frame-grab/total?label=downloads)](https://github.com/XMLRXXX/frame-grab/releases)
@@ -128,7 +128,7 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
 
 - 它只被用来做两件事：`ffmpeg -i 文件` 读时长和编码；`ffmpeg -ss 秒 -i 文件 -frames:v 1` 取一帧转 JPEG。
 - 想换成自己的 ffmpeg：把同名的 exe 丢进 `bin/` 再编译即可，参数是标准 ffmpeg 语法。
-- 体积代价：exe 从 6MB 涨到约 93MB。介意可以删掉 `bin/ffmpeg.exe` 重新编译，程序会退回系统解码，只支持 MP4 / WebM。
+- 体积代价：exe 从 6MB 涨到约 97MB。介意可以删掉 `bin/ffmpeg.exe` 重新编译，程序会退回系统解码，只支持 MP4 / WebM。
 
 ## 已知限制
 
