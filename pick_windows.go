@@ -66,14 +66,14 @@ func pickFile() string {
 	hwnd, _, _ := pGetForegroundWindow.Call()
 
 	ofn := openFileNameW{
-		hwndOwner:   hwnd,
-		lpstrFilter: filter,
+		hwndOwner:    hwnd,
+		lpstrFilter:  filter,
 		nFilterIndex: 1,
-		lpstrFile:   &buf[0],
-		nMaxFile:    uint32(len(buf)),
-		lpstrTitle:  title,
-		flags:       ofnExplorer | ofnFileMustExist | ofnPathMustExist | ofnNoChangeDir,
-		lpstrDefExt: def,
+		lpstrFile:    &buf[0],
+		nMaxFile:     uint32(len(buf)),
+		lpstrTitle:   title,
+		flags:        ofnExplorer | ofnFileMustExist | ofnPathMustExist | ofnNoChangeDir,
+		lpstrDefExt:  def,
 	}
 	ofn.lStructSize = uint32(unsafe.Sizeof(ofn))
 
@@ -82,4 +82,62 @@ func pickFile() string {
 		return ""
 	}
 	return syscall.UTF16ToString(buf)
+}
+
+// pickFiles 多选视频，返回完整路径列表；取消返回空
+func pickFiles() []string {
+	const (
+		ofnExplorer      = 0x00080000
+		ofnFileMustExist = 0x00001000
+		ofnPathMustExist = 0x00000800
+		ofnNoChangeDir   = 0x00000008
+		ofnAllowMulti    = 0x00000200
+	)
+	filter := multiSz("视频文件 (*.mp4;*.mkv;*.mov;*.avi;*.wmv;*.flv;*.ts;*.m2ts;*.m4v;*.webm;*.mpg;*.mpeg;*.rmvb)|*.mp4;*.mkv;*.mov;*.avi;*.wmv;*.flv;*.ts;*.m2ts;*.m4v;*.webm;*.mpg;*.mpeg;*.rmvb|所有文件 (*.*)|*.*|")
+	title := syscall.StringToUTF16Ptr("选择视频（可多选）")
+
+	buf := make([]uint16, 65536)
+	hwnd, _, _ := pGetForegroundWindow.Call()
+
+	ofn := openFileNameW{
+		hwndOwner:    hwnd,
+		lpstrFilter:  filter,
+		nFilterIndex: 1,
+		lpstrFile:    &buf[0],
+		nMaxFile:     uint32(len(buf)),
+		lpstrTitle:   title,
+		flags:        ofnExplorer | ofnFileMustExist | ofnPathMustExist | ofnNoChangeDir | ofnAllowMulti,
+	}
+	ofn.lStructSize = uint32(unsafe.Sizeof(ofn))
+
+	r, _, _ := pGetOpenFileNameW.Call(uintptr(unsafe.Pointer(&ofn)))
+	if r == 0 {
+		return nil
+	}
+
+	// 单选：一个路径；多选：目录 + 若干文件名，双 NUL 结尾
+	var parts []string
+	start := 0
+	for i, c := range buf {
+		if c != 0 {
+			continue
+		}
+		if i == start {
+			break
+		}
+		parts = append(parts, syscall.UTF16ToString(buf[start:i]))
+		start = i + 1
+	}
+	if len(parts) == 0 {
+		return nil
+	}
+	if len(parts) == 1 {
+		return parts
+	}
+	dir := parts[0]
+	out := make([]string, 0, len(parts)-1)
+	for _, name := range parts[1:] {
+		out = append(out, dir+"\\"+name)
+	}
+	return out
 }

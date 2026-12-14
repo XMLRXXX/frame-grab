@@ -138,6 +138,11 @@ func probeMedia(path string) mediaInfo {
 
 // frameJPEG 取某一时刻的一帧，返回 JPEG
 func frameJPEG(path string, t float64, maxW int) ([]byte, error) {
+	return frameImage(path, t, maxW, "jpg")
+}
+
+// frameImage 取某一时刻的一帧，按 fmt 输出 jpg / png / webp
+func frameImage(path string, t float64, maxW int, format string) ([]byte, error) {
 	exe, err := ensureFFmpeg()
 	if err != nil {
 		return nil, err
@@ -152,15 +157,23 @@ func frameJPEG(path string, t float64, maxW int) ([]byte, error) {
 	defer cancel()
 
 	vf := fmt.Sprintf("scale=w='min(%d,iw)':h=-2", maxW)
+	enc := []string{"-vcodec", "mjpeg", "-q:v", "3"}
+	switch format {
+	case "png":
+		enc = []string{"-vcodec", "png"}
+	case "webp":
+		enc = []string{"-vcodec", "libwebp", "-lossless", "0", "-q:v", "90", "-compression_level", "4"}
+	}
 	args := []string{
 		"-hide_banner", "-loglevel", "error", "-nostdin",
 		"-ss", strconv.FormatFloat(t, 'f', 3, 64),
 		"-i", path,
 		"-frames:v", "1", "-an", "-sn",
 		"-vf", vf,
-		"-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "3",
-		"pipe:1",
+		"-f", "image2pipe",
 	}
+	args = append(args, enc...)
+	args = append(args, "pipe:1")
 	cmd := exec.CommandContext(ctx, exe, args...)
 	hideWindow(cmd)
 	var out, errb bytes.Buffer

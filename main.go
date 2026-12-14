@@ -117,6 +117,20 @@ func main() {
 		w.Header().Set("Cache-Control", "no-store")
 		_ = json.NewEncoder(w).Encode(map[string]string{"path": pickFile()})
 	})
+	// 多选：一次挑一批视频排进队列
+	mux.HandleFunc("/__api/pickmulti", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		paths := pickFiles()
+		if paths == nil {
+			paths = []string{}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"paths": paths})
+	})
 	// 把本地文件交给网页里的 <video>，支持 Range，能拖进度
 	mux.HandleFunc("/media", func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Query().Get("p")
@@ -157,12 +171,22 @@ func main() {
 		}
 		t, _ := strconv.ParseFloat(ts, 64)
 		wpx, _ := strconv.Atoi(ws)
-		b, err := frameJPEG(p, t, wpx)
+		format := strings.ToLower(r.URL.Query().Get("fmt"))
+		if format != "png" && format != "webp" {
+			format = "jpg"
+		}
+		b, err := frameImage(p, t, wpx, format)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		w.Header().Set("Content-Type", "image/jpeg")
+		ct := "image/jpeg"
+		if format == "png" {
+			ct = "image/png"
+		} else if format == "webp" {
+			ct = "image/webp"
+		}
+		w.Header().Set("Content-Type", ct)
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write(b)
 	})

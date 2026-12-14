@@ -145,6 +145,28 @@
   .divider{height:1px;background:var(--line);margin:20px 0}
 
   /* 结果区 */
+  .prog{margin-top:10px;display:none}
+  .prog.on{display:block}
+  .prog-bar{height:6px;border-radius:4px;background:#1a2432;overflow:hidden}
+  .prog-bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#22d3ee,#38bdf8);transition:width .15s}
+  .prog-text{margin-top:6px;font-size:11.5px;color:var(--muted);font-family:ui-monospace,Consolas,monospace;text-align:center;line-height:1.5}
+
+  .queue-section{max-width:1460px;margin:18px auto 0;background:var(--surface);
+    border:1px solid var(--line);border-radius:16px;padding:18px 20px;display:none}
+  .queue-section.on{display:block}
+  .q-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px}
+  .q-head h3{font-size:15px;font-weight:650}
+  .q-head .q-actions{display:flex;gap:8px}
+  .q-list{display:flex;flex-direction:column;gap:8px;max-height:230px;overflow:auto}
+  .q-item{display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid var(--line);
+    border-radius:10px;background:var(--surface-2);font-size:13px}
+  .q-item .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .q-item .st{font-size:11.5px;color:var(--muted);font-family:ui-monospace,Consolas,monospace;white-space:nowrap}
+  .q-item.run{border-color:rgba(34,211,238,.55)}
+  .q-item.done .st{color:#34d399}
+  .q-item.fail .st{color:#f87171}
+  .q-note{margin-top:10px;font-size:11.5px;color:var(--muted);line-height:1.6}
+
   .results-section{max-width:1460px;margin:18px auto 0;background:var(--surface);
     border:1px solid var(--line);border-radius:18px;padding:22px;display:none;
     box-shadow:0 20px 50px -30px rgba(0,0,0,.9)}
@@ -318,6 +340,10 @@
       </div>
 
       <button class="btn-action" id="batchRunBtn" disabled>+ 批量添加帧</button>
+      <div class="prog" id="batchProg">
+        <div class="prog-bar"><i id="batchProgFill"></i></div>
+        <div class="prog-text" id="batchProgText">0 / 0</div>
+      </div>
 
       <div class="divider"></div>
 
@@ -350,6 +376,25 @@
         </select>
       </div>
     </div>
+  </div>
+
+  <!-- 队列 -->
+  <div class="queue-section" id="queueSection">
+    <div class="q-head">
+      <h3>队列 <span id="queueCount" style="color:var(--accent)">0</span> 个视频</h3>
+      <div class="q-actions">
+        <button class="btn-small" id="queueAdd">继续添加</button>
+        <button class="btn-small" id="queueClear">清空队列</button>
+        <button class="btn-small primary" id="queueRun">开始处理</button>
+      </div>
+    </div>
+    <div class="prog" id="queueProg">
+      <div class="prog-bar"><i id="queueProgFill"></i></div>
+      <div class="prog-text" id="queueProgText">0 / 0</div>
+    </div>
+    <div class="q-list" id="queueList"></div>
+    <div class="q-note">每个视频单独打一个 ZIP 下载（文件名带视频名）。浏览器第一次可能会问「是否允许下载多个文件」，选允许。
+      队列走内置 ffmpeg 取帧，不依赖播放器；中途可以点「取消」停下，已经导出的视频不会回滚。</div>
   </div>
 
   <!-- 底部结果区域 -->
@@ -419,6 +464,13 @@
   const btnClearAll = document.getElementById('btnClearAll');
   const btnDownloadZip = document.getElementById('btnDownloadZip');
   const toast = document.getElementById('toast');
+  const queueSection = document.getElementById('queueSection');
+  const queueList = document.getElementById('queueList');
+  const queueCount = document.getElementById('queueCount');
+  const queueRun = document.getElementById('queueRun');
+  const queueClear = document.getElementById('queueClear');
+  const queueAdd = document.getElementById('queueAdd');
+  const FRAME_EXT = {'image/png':'png','image/jpeg':'jpg','image/webp':'webp'};
 
   // 状态变量
   let videoFile = null;
@@ -436,6 +488,9 @@
   let frameIdCounter = 0;
   let batchRunning = false;
   let cancelBatch = false;
+  let queue = [];            // {path, name, status, frames, note, done, total}
+  let queueRunning = false;
+  let cancelQueue = false;
 
   // 工具函数
   function formatTime(seconds) {
@@ -457,13 +512,19 @@
   }
 
   // 初始化/加载视频
-  uploadBtn.onclick = async () => {
+  uploadBtn.onclick = () => pickVideos();
+  queueAdd.onclick = () => pickVideos();
+
+  async function pickVideos(){
     try {
-      const r = await fetch('/__api/pick', {method:'POST'});
+      const r = await fetch('/__api/pickmulti', {method:'POST'});
       const j = await r.json();
+      const paths = (j && j.paths) || [];
+      if (paths.length === 1) { loadPath(paths[0]); return; }
+      if (paths.length > 1) { enqueue(paths); showToast('已加入队列 ' + paths.length + ' 个视频，右侧设置好参数后点「开始处理」', 5000); return; }
       if (j && j.path) loadPath(j.path);
     } catch(e) { fileInput.click(); }   // 没有原生对话框就退回浏览器选择
-  };
+  }
   dropzone.ondragover = (e) => { e.preventDefault(); dropzone.classList.add('dragover'); };
   dropzone.ondragleave = () => dropzone.classList.remove('dragover');
   dropzone.ondrop = (e) => {
@@ -900,30 +961,157 @@
     estimateBox.style.display = 'block';
   }
 
+  // 按当前设置算出要抽的时间点
+  function computeTimes(dur){
+    const val = intervalInput.value;
+    let times = [];
+    if (currentMode === 'sec') {
+      const iv = parseFloat(val) || 1;
+      for (let t = 0; t < dur; t += iv) times.push(t);
+    } else if (currentMode === 'frame') {
+      const gap = parseInt(val) || 30;
+      const iv = gap / currentFps;
+      for (let t = 0; t < dur; t += iv) times.push(t);
+    } else if (currentMode === 'time') {
+      times = val.split(',').map(s => parseFloat(s)).filter(t => !isNaN(t) && t < dur);
+    } else {
+      const n = parseInt(val) || 10;
+      const iv = dur / n;
+      for (let i = 0; i < n; i++) times.push(i * iv);
+    }
+    return [...new Set(times)].sort((a, b) => a - b);
+  }
+
+  function downloadBlob(blob, name){
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  }
+
+  function setProg(prefix, done, total, t0, label){
+    document.getElementById(prefix + 'Prog').classList.add('on');
+    const pct = total ? Math.round(done / total * 100) : 0;
+    document.getElementById(prefix + 'ProgFill').style.width = pct + '%';
+    let txt = `${done} / ${total} 帧 · ${pct}%`;
+    if (done > 0 && t0) {
+      const el = (Date.now() - t0) / 1000;
+      const eta = el / Math.max(done, 1) * (total - done);
+      txt += ` · 已用 ${Math.round(el)}s · 剩余约 ${Math.round(eta)}s`;
+    }
+    if (label) txt = label + ' · ' + txt;
+    document.getElementById(prefix + 'ProgText').textContent = txt;
+  }
+
+  // ---------- 队列 ----------
+  function enqueue(paths){
+    const have = new Set(queue.map(q => q.path));
+    paths.forEach(p => {
+      if (have.has(p)) return;
+      queue.push({path: p, name: p.split(/[\\/]/).pop(), status: 'wait', frames: 0, note: '', done: 0, total: 0});
+    });
+    renderQueue();
+  }
+
+  function renderQueue(){
+    queueSection.classList.toggle('on', queue.length > 0);
+    queueCount.textContent = queue.length;
+    queueList.innerHTML = '';
+    queue.forEach((it, idx) => {
+      const d = document.createElement('div');
+      d.className = 'q-item ' + it.status;
+      const nm = document.createElement('div');
+      nm.className = 'nm';
+      nm.textContent = (idx + 1) + '. ' + it.name;
+      const st = document.createElement('div');
+      st.className = 'st';
+      if (it.status === 'wait') st.textContent = '等待';
+      else if (it.status === 'run') st.textContent = `处理中 ${it.done || 0}/${it.total || 0}`;
+      else if (it.status === 'done') st.textContent = `完成 ${it.frames} 帧`;
+      else st.textContent = '失败：' + it.note;
+      d.appendChild(nm); d.appendChild(st);
+      queueList.appendChild(d);
+    });
+  }
+
+  async function runQueue(){
+    if (queueRunning) { cancelQueue = true; queueRun.textContent = '正在取消…'; return; }
+    const todo = queue.filter(x => x.status !== 'done');
+    if (!todo.length) return showToast('队列里没有待处理的视频');
+
+    queueRunning = true; cancelQueue = false;
+    queueRun.textContent = '取消';
+    const t0 = Date.now();
+    let doneV = 0;
+
+    for (const it of todo) {
+      if (cancelQueue) break;
+      it.status = 'run'; it.done = 0; it.total = 0; it.note = '';
+      renderQueue();
+      try {
+        const pr = await fetch('/__api/probe', {method:'POST', headers:{'Content-Type':'application/json'},
+                                               body: JSON.stringify({path: it.path})});
+        const info = await pr.json();
+        if (!info.ok) throw new Error(info.err || '这个文件读不了');
+
+        const times = computeTimes(info.duration);
+        if (!times.length) throw new Error('按当前设置抽不到帧');
+        it.total = times.length;
+        renderQueue();
+
+        const w = sizeSelect.value === 'original' ? 4096 : (parseInt(sizeSelect.value) || 1920);
+        const fmt = FRAME_EXT[currentFormat];
+        const blobs = [];
+
+        for (let i = 0; i < times.length; i++) {
+          if (cancelQueue) break;
+          const r = await fetch(`/__api/frame?p=${encodeURIComponent(it.path)}&t=${times[i].toFixed(3)}&w=${w}&fmt=${fmt}`);
+          if (!r.ok) throw new Error((await r.text()).slice(0, 120));
+          blobs.push({blob: await r.blob(), t: times[i]});
+          it.done = i + 1;
+          renderQueue();
+          setProg('queue', it.done, it.total, t0, it.name);
+        }
+        if (!blobs.length) throw new Error('已取消');
+
+        const base = it.name.replace(/\.[^.]+$/, '');
+        const zip = new JSZip();
+        blobs.forEach((b, i) => {
+          zip.file(`${base}_${String(i + 1).padStart(4, '0')}_${formatTime(b.t).replace(/:/g, '-')}.${fmt}`, b.blob);
+        });
+        const blob = await zip.generateAsync({type: 'blob', compression: 'STORE'});
+        downloadBlob(blob, `${base}_抽帧_${blobs.length}张.zip`);
+
+        it.status = 'done'; it.frames = blobs.length; doneV++;
+        blobs.length = 0;   // 及时释放，队列跑十个视频也不涨内存
+      } catch (e) {
+        if (cancelQueue) { it.status = 'wait'; it.done = 0; }
+        else { it.status = 'fail'; it.note = e.message || '未知错误'; }
+      }
+      renderQueue();
+    }
+
+    queueRunning = false; queueRun.textContent = '开始处理';
+    showToast(cancelQueue ? '已取消队列' : `队列处理完成：${doneV} 个视频`);
+    cancelQueue = false;
+  }
+
+  queueRun.onclick = runQueue;
+  queueClear.onclick = () => {
+    if (queueRunning) return showToast('先取消正在跑的任务');
+    queue = []; renderQueue();
+    document.getElementById('queueProg').classList.remove('on');
+  };
+
   // 批量执行
   batchRunBtn.onclick = async () => {
     if (batchRunning) { cancelBatch = true; batchRunBtn.textContent = '正在取消…'; return; }
     if (!videoReady) return;
     
-    const val = intervalInput.value;
-    let times = [];
-    
-    if (currentMode === 'sec') {
-      const interval = parseFloat(val) || 1;
-      for (let t = 0; t < duration; t += interval) times.push(t);
-    } else if (currentMode === 'frame') {
-      const gap = parseInt(val) || 30;
-      const interval = gap / currentFps;
-      for (let t = 0; t < duration; t += interval) times.push(t);
-    } else if (currentMode === 'time') {
-      times = val.split(',').map(s => parseFloat(s)).filter(t => !isNaN(t) && t < duration);
-    } else {
-      const count = parseInt(val) || 10;
-      const interval = duration / count;
-      for (let i = 0; i < count; i++) times.push(i * interval);
-    }
-
-    times = [...new Set(times)].sort((a,b)=>a-b);
+    const times = computeTimes(duration);
     
     if (times.length > 50) {
       if (!confirm(`即将提取 ${times.length} 帧，这可能会占用较多内存，确定继续吗？`)) return;
@@ -932,7 +1120,9 @@
     batchRunning = true;
     cancelBatch = false;
     batchRunBtn.classList.add('cancelling');
-    batchRunBtn.textContent = `取消 (0/${times.length})`;
+    batchRunBtn.textContent = '取消';
+    const batchT0 = Date.now();
+    setProg('batch', 0, times.length, batchT0, '');
 
     // 保存当前时间
     const originalTime = ffMode ? curTime : videoPlayer.currentTime;
@@ -941,7 +1131,7 @@
     let doneCount = 0;
     for (let i = 0; i < times.length; i++) {
       if (cancelBatch) break;
-      batchRunBtn.textContent = `取消 (${i + 1}/${times.length})`;
+      setProg('batch', i, times.length, batchT0, '');
       await seekAndPaint(times[i]);
       if (cancelBatch) break;
 
@@ -972,6 +1162,7 @@
         });
         addTimelineDot(times[i]);
         doneCount++;
+        setProg('batch', i + 1, times.length, batchT0, '');
         // 每 10 帧刷新一次预览，长视频不会看着像卡死
         if (i % 10 === 9) { renderFrames(); await new Promise(r => setTimeout(r, 0)); }
       }
@@ -983,6 +1174,7 @@
     batchRunning = false;
     batchRunBtn.classList.remove('cancelling');
     batchRunBtn.textContent = '+ 批量添加帧';
+    setProg('batch', doneCount, times.length, batchT0, cancelBatch ? '已取消' : '已完成');
     showToast(cancelBatch
       ? `已取消，这次提取了 ${doneCount} 帧`
       : `批量提取完成，共 ${doneCount} 帧`);
