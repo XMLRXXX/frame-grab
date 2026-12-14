@@ -9,6 +9,8 @@ Windows 单文件 exe，约 93MB（里面塞了一份 ffmpeg，见下面「内�
 [![platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D6)](https://github.com/XMLRXXX/frame-grab/releases/latest)
 [![license](https://img.shields.io/github/license/XMLRXXX/frame-grab?label=license)](LICENSE)
 
+> 同系列：[ChatClean 对话清洗](https://github.com/XMLRXXX/chat-clean) · [PhoneRemote 手机遥控](https://github.com/XMLRXXX/phone-remote)
+
 <img src="docs/screenshot.png" alt="主界面">
 
 ## 为什么另做一个
@@ -31,7 +33,7 @@ Windows 单文件 exe，约 93MB（里面塞了一份 ffmpeg，见下面「内�
 ## 安装
 
 1. 下载 [FrameGrab.exe](https://github.com/XMLRXXX/frame-grab/releases/latest/download/FrameGrab.exe)
-2. 双击就能用，单文件，不用装运行时
+2. 双击就能用，单文件；只需要系统自带的 WebView2 运行时（Win10 1903 以后基本都有，没有会自动退回 Edge 应用模式）
 
 窗口是自己的原生窗口：自己的图标、自己的标题栏、任务栏里单独一个图标，不是拿浏览器套的。
 
@@ -135,6 +137,10 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
 - **队列按「假设帧率」算帧数**：选「每 N 帧」时用的是右侧那个 FPS 下拉框，不是视频真实帧率；按秒 / 按时间点不受影响。
 - **原始分辨率上限 4096 宽**：8K 素材会被缩到 4096。
 - **没有代码签名**：Windows 可能提示「未知发布者」，右键属性勾「解除锁定」即可。
+
+## 更新日志
+
+每个版本改了什么见 [CHANGELOG.md](CHANGELOG.md)，历史版本与下载在 [Releases](https://github.com/XMLRXXX/frame-grab/releases)。
 
 ## License
 
