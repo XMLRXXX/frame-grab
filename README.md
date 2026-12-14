@@ -2,7 +2,7 @@
 
 把视频拆成一帧一帧的图片，不糊、不带进度条、不用手动暂停。
 
-Windows 单文件 exe，5.2MB。拖进去就能用，不装运行库。
+Windows 单文件 exe，6.0MB。拖进去就能用，不装运行库。
 
 [![release](https://img.shields.io/github/v/release/XMLRXXX/frame-grab?label=release)](https://github.com/XMLRXXX/frame-grab/releases/latest)
 [![downloads](https://img.shields.io/github/downloads/XMLRXXX/frame-grab/total?label=downloads)](https://github.com/XMLRXXX/frame-grab/releases)
@@ -30,9 +30,11 @@ Windows 单文件 exe，5.2MB。拖进去就能用，不装运行库。
 1. 下载 [FrameGrab.exe](https://github.com/XMLRXXX/frame-grab/releases/latest/download/FrameGrab.exe)
 2. 双击
 
-会弹一个没有地址栏的窗口，因为它是用系统里 Edge 的「应用模式」打开的。窗口关掉，进程就退了。
+窗口是自己的：没有地址栏，图标、标题、窗口大小都是这个程序的，关掉窗口进程就退。
 
-需要机器上有 Edge 或 Chrome（Win10/11 自带 Edge）。没有的话会弹提示框。
+只有极老的系统没装 WebView2 运行时，才会退回用 Edge / Chrome 的「应用模式」开窗，功能一样。
+
+双击没反应的话，看 `%LOCALAPPDATA%\TinyTools\FrameGrab\run.log`，每一步都记在里面。
 
 ## 用法
 
@@ -65,7 +67,9 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
 
 `-H=windowsgui` 是为了不弹黑窗口，出错时改用系统弹窗。
 
-结构很简单：`embed` 把 `web/` 打进二进制，起一个只监听 `127.0.0.1` 的 HTTP 服务，再用 Edge / Chrome 的 `--app` 打开它。所以它其实是个自带浏览器的本地网页应用，只是对用户来说就是一个 exe。
+结构：`embed` 把 `web/` 打进二进制，进程里起一个只监听 `127.0.0.1` 的 HTTP 服务；主进程再拉起一个同名子进程，用 WebView2 开窗口。
+
+子进程起不来（比如系统缺 WebView2 运行时），主进程会兜底改成 Edge 的 `--app` 模式，服务多留 90 秒等页面请求。所以不会再出现「窗口开了但连不上」那种半死状态。
 
 ## License
 
