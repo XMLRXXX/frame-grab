@@ -34,7 +34,6 @@ func (a *App) lh() int32 { return int32(float64(a.H)/a.scale + 0.5) }
 
 func (a *App) layout() *layout {
 	L := &layout{lw: a.lw(), lh: a.lh()}
-	a.hits = a.hits[:0]
 
 	L.appbar = rect{padX, 14, L.lw - padX, 14 + appbarH}
 	L.feats = rect{padX, 56, L.lw - padX, 56 + chipH}
@@ -58,6 +57,13 @@ func (a *App) layout() *layout {
 				need = 200
 			}
 			videoH = 44 + need + timelineH + ctrlH
+		}
+		// 视频已压到下限还放不下，让结果区让位，避免底部被窗口裁掉
+		if over := top + videoH + 18 + resultH - (L.lh - 10); over > 0 {
+			resultH -= over
+			if resultH < 180 {
+				resultH = 180
+			}
 		}
 	}
 

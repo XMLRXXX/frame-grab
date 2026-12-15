@@ -125,15 +125,14 @@ func (a *App) drawPanel(g *gfx, L *layout) {
 		y += 42 + 12
 	}
 
-	// 批量按钮
-	enabled := a.ready && !a.batchRunning()
+	// 批量按钮：抽帧中同一位置就是「取消」，所以任何时候都要挂命中区
 	b := rect{x0, y, x0 + w, y + 44}
-	if enabled {
+	if a.ready {
 		a.addHit("batch", b, 1)
 	}
 	bg := uint32(colAccent)
 	tc := uint32(colInk)
-	if !enabled {
+	if !a.ready {
 		bg = uint32(0x002c2219)
 		tc = uint32(0x00645447)
 	}
@@ -145,6 +144,9 @@ func (a *App) drawPanel(g *gfx, L *layout) {
 	label := "+ 批量添加帧"
 	if a.busy == "batch" {
 		label = "取消（正在抽帧）"
+		if a.stopping {
+			label = "正在停止…"
+		}
 	}
 	g.text(label, b.Left, b.Top, b.w(), b.h(), 14, 700, tc, 1)
 	y += 44

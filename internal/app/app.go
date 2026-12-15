@@ -118,11 +118,14 @@ type App struct {
 	dragDX   int32
 	scroll   int32
 	scrollMax int32
+	hitOY    int32 // 生成命中区时的纵向滚动偏移，必须与绘制用的 g.oy 一致
+	drawN    int32
 	caret    int32
 	focus    string
 	toast    string
 	toastAt  time.Time
 	busy     string // 正在跑的批量，空表示空闲
+	stopping bool   // 批量已请求取消，等 goroutine 收尾
 	progCur  int32
 	progMax  int32
 
@@ -415,6 +418,18 @@ func (a *App) fitWindow() {
 	}
 	wa := mi.Work
 	cw, ch := a.s(designW), a.s(designH)
+	// 自动化测试用：FG_LOGICAL=1440x940 强制按逻辑尺寸建窗，跳过按工作区收缩
+	if v := os.Getenv("FG_LOGICAL"); v != "" {
+		var fw, fh int
+		if _, err := fmt.Sscanf(v, "%dx%d", &fw, &fh); err == nil && fw >= 800 && fh >= 500 {
+			cw, ch = a.s(int32(fw)), a.s(int32(fh))
+			var wr rect
+			wr.Right, wr.Bottom = cw, ch
+			pAdjustWindowRect.Call(uintptr(unsafe.Pointer(&wr)), wsOverlappedWindow, 0, 0)
+			pMoveWindow.Call(a.hwnd, uintptr(wa.Left+4), uintptr(wa.Top+4), uintptr(wr.w()), uintptr(wr.h()), 1)
+			return
+		}
+	}
 	maxW := wa.w() - a.s(60)
 	maxH := wa.h() - a.s(90)
 	if cw > maxW {
@@ -658,6 +673,7 @@ func (a *App) drainAsync() {
 	if atomic.LoadInt32(&a.batchDone) == 1 {
 		atomic.StoreInt32(&a.batchDone, 0)
 		a.busy = ""
+		a.stopping = false
 	}
 	select {
 	case bm := <-a.sheetRes:

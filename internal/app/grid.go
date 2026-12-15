@@ -63,6 +63,7 @@ func (a *App) drawResults(g *gfx, L *layout) {
 		}
 	}
 	// 从右往左排
+	disabled := a.tab == "frames" && len(a.snap) == 0
 	var widths []int32
 	for _, it := range acts {
 		widths = append(widths, g.textW(it.label, 12, 600)+28)
@@ -71,13 +72,17 @@ func (a *App) drawResults(g *gfx, L *layout) {
 	for i := len(acts) - 1; i >= 0; i-- {
 		bx -= widths[i]
 		rr := rect{bx, by, bx + widths[i], by + bh}
-		a.addHit(acts[i].id, rr, 1)
+		if !disabled {
+			a.addHit(acts[i].id, rr, 1)
+		}
 		primary := acts[i].id == "folder" || acts[i].id == "qrun"
 		danger := acts[i].id == "clearall"
 		bg := uint32(colBtnBg)
 		bord := uint32(colLine)
 		tc := uint32(0x00d8c6b8)
-		if primary {
+		if disabled {
+			tc = uint32(0x005a4e42)
+		} else if primary {
 			bg = colAccent
 			bord = colAccent
 			tc = colInk
@@ -158,7 +163,7 @@ func (a *App) drawFrameGrid(g *gfx, x0, y0, w, h int32) {
 	}
 	pRestoreDC.Call(g.hdc, dcSave)
 
-	// 滚动条
+	// 滚动条：6px 的细条，命中区放宽到 14px 才好抓
 	if a.gridMax > 0 {
 		barH := int32(float64(h) * float64(h) / float64(contentH))
 		if barH < 30 {
@@ -168,7 +173,12 @@ func (a *App) drawFrameGrid(g *gfx, x0, y0, w, h int32) {
 		if barY+barH > y0+h {
 			barY = y0 + h - barH
 		}
-		g.roundRect(x0+w+4, barY, 6, barH, 3, 0x003a2c20, 0, 0)
+		a.addHit("gridbar", rect{x0 + w + 1, barY, x0 + w + 15, barY + barH}, 1)
+		barCol := uint32(0x003a2c20)
+		if a.drag == "gridbar" || a.hover == "gridbar" {
+			barCol = 0x005c4630
+		}
+		g.roundRect(x0+w+4, barY, 6, barH, 3, barCol, 0, 0)
 	}
 }
 

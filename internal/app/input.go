@@ -38,7 +38,7 @@ func (a *App) onMouseMove(x, y int32) {
 func (a *App) onMouseDown(x, y int32) {
 	h := a.hitAt(x, y)
 	if h == nil {
-		logf("click miss %d,%d", x, y)
+		logf("click miss %d,%d hits=%d", x, y, len(a.hits))
 		a.focus = ""
 		return
 	}
@@ -47,6 +47,12 @@ func (a *App) onMouseDown(x, y int32) {
 		a.drag = "timeline"
 		pSetCapture.Call(a.hwnd)
 		a.scrubTo(x)
+		return
+	}
+	if h.ID == "gridbar" {
+		a.drag = "gridbar"
+		pSetCapture.Call(a.hwnd)
+		a.scrollGridBar(y)
 		return
 	}
 	if h.ID == "input" {
@@ -83,18 +89,16 @@ func (a *App) onDblClick(x, y int32) {}
 
 func (a *App) onWheel(x, y, delta int32) {
 	L := a.layout()
-	// 在结果网格内滚网格
-	if L.results.in(x, y-a.scroll) {
-		a.gridScroll -= delta * 60
-		pInvalidateRect.Call(a.hwnd, 0, 0)
+	// 只有结果网格吃滚轮；视频区/空白区滚不动，避免画面被滚出可视区
+	if !L.results.in(x, y+a.scroll) {
 		return
 	}
-	a.scroll -= delta * 60
-	if a.scroll < 0 {
-		a.scroll = 0
+	a.gridScroll -= delta * 60
+	if a.gridScroll < 0 {
+		a.gridScroll = 0
 	}
-	if a.scroll > L.scrollMax {
-		a.scroll = L.scrollMax
+	if a.gridMax > 0 && a.gridScroll > a.gridMax {
+		a.gridScroll = a.gridMax
 	}
 	pInvalidateRect.Call(a.hwnd, 0, 0)
 }

@@ -42,6 +42,9 @@ func (a *App) paint() {
 }
 
 func (a *App) draw(g *gfx) {
+	// 命中区每帧重建；放在 draw 而不是 layout，避免输入路径调 layout 时把 hits 清空
+	a.hits = a.hits[:0]
+	a.hitOY = 0
 	L := a.layout()
 	// 绘制用快照，避免和后台取帧 goroutine 抢同一个 slice
 	a.mu.Lock()
@@ -72,12 +75,14 @@ func (a *App) draw(g *gfx) {
 	// ---- 左侧（可滚动）----
 	dcSave, _, _ := pSaveDC.Call(g.hdc)
 	g.oy = -a.scroll
+	a.hitOY = g.oy
 	clipR := g.rc(padX-2, 98, L.lw-padX*2+4, L.lh-98)
 	pIntersectClip.Call(g.hdc, uintptr(clipR.Left), uintptr(clipR.Top), uintptr(clipR.Right), uintptr(clipR.Bottom))
 	a.drawVideoCard(g, L)
 	a.drawResults(g, L)
 	pRestoreDC.Call(g.hdc, dcSave)
 	g.oy = 0
+	a.hitOY = 0
 
 	// ---- 右侧固定 ----
 	a.drawPanel(g, L)
@@ -447,6 +452,11 @@ func fileBase(p string) string {
 }
 
 func (a *App) addHit(id string, r rect, cur int32) {
+	// 绘制坐标带 g.oy（滚动偏移），命中区必须用同一偏移，否则滚动后按钮点不中
+	if a.hitOY != 0 {
+		r.Top += a.hitOY
+		r.Bottom += a.hitOY
+	}
 	a.hits = append(a.hits, hit{ID: id, R: r, Cur: cur})
 }
 

@@ -143,6 +143,7 @@ func (a *App) startBatch() {
 		}
 	}
 	a.busy = "batch"
+	a.stopping = false
 	a.progCur = 0
 	a.progMax = int32(len(plan))
 	atomic.StoreInt32(&a.batchStop, 0)
@@ -183,8 +184,13 @@ func (a *App) startBatch() {
 }
 
 func (a *App) cancelBatch() {
+	if a.stopping {
+		return
+	}
+	a.stopping = true
 	atomic.StoreInt32(&a.batchStop, 1)
 	a.showToast("正在停止…")
+	pInvalidateRect.Call(a.hwnd, 0, 0)
 }
 
 /* ---------------- 导出 ---------------- */
