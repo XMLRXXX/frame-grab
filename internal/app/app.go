@@ -117,8 +117,9 @@ type App struct {
 	fpsSel   int // 0=30 1=60 2=24 3=25
 
 	// 时间区间（都为零表示全片）
-	rangeIn  float64
-	rangeOut float64
+	rangeIn    float64
+	rangeOut   float64
+	rangeTrack rect // 双滑块轨道的位置，绘制时记下来给鼠标用
 
 	// 关键帧（I 帧）时间表
 	keyPts  []float64
@@ -139,6 +140,7 @@ type App struct {
 	// 交互
 	hits     []hit
 	hover    string
+	press    string // 按下中的控件 id，松手清掉（给按钮做「按进去」的样子）
 	mouseX   int32
 	mouseY   int32
 	drag     string
@@ -475,11 +477,11 @@ func (a *App) fitWindow() {
 	if ch > maxH {
 		ch = maxH
 	}
-	if cw < a.s(980) {
-		cw = a.s(980)
+	if cw < a.s(1180) {
+		cw = a.s(1180)
 	}
-	if ch < a.s(620) {
-		ch = a.s(620)
+	if ch < a.s(860) {
+		ch = a.s(860)
 	}
 	var wr rect
 	wr.Right, wr.Bottom = cw, ch
@@ -602,6 +604,17 @@ func wndProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 		}
 		return 0
 	case wmSetCursor:
+		// 指到能点的地方换成手型；输入框留给系统 I 型光标
+		if a != nil {
+			var pt point
+			pGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
+			pScreenToClient.Call(hwnd, uintptr(unsafe.Pointer(&pt)))
+			if h := a.hitAt(a.lx(pt.X), a.ly(pt.Y)); h != nil && h.ID != "input" {
+				hand, _, _ := pLoadCursorW.Call(0, 32649) // IDC_HAND
+				pSetCursor.Call(hand)
+				return 1
+			}
+		}
 		r, _, _ := pDefWindowProcW.Call(hwnd, msg, wParam, lParam)
 		return r
 	case wmDropFiles:
@@ -761,6 +774,11 @@ func (a *App) onTick() {
 	if a.shotPath != "" && !a.shotDone && !a.shotAt.IsZero() && time.Now().After(a.shotAt) {
 		a.shotDone = true
 		a.saveShot()
+	}
+	// 按下态兜底：鼠标已经松了（比如 vkUp 丢在窗口外）就别一直亮着
+	if a.press != "" && !lbuttonDown() {
+		a.press = ""
+		pInvalidateRect.Call(a.hwnd, 0, 0)
 	}
 	if a.toast != "" && time.Since(a.toastAt) > 2400*time.Millisecond {
 		a.toast = ""

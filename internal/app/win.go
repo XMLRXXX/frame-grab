@@ -55,6 +55,7 @@ var (
 	pGetDC            = user32.NewProc("GetDC")
 	pReleaseDC        = user32.NewProc("ReleaseDC")
 	pScreenToClient   = user32.NewProc("ScreenToClient")
+	pGetCursorPos     = user32.NewProc("GetCursorPos")
 	pGetForeground    = user32.NewProc("GetForegroundWindow")
 	pSetWindowPos     = user32.NewProc("SetWindowPos")
 	pSetProcessDpi    = user32.NewProc("SetProcessDpiAwarenessContext")
@@ -164,6 +165,7 @@ const (
 	vkHome  = 0x24
 	vkEnd   = 0x23
 	vkShift = 0x10
+	vkLButton = 0x01
 	vkCtrl  = 0x11
 	vkC     = 0x43
 	vkEsc   = 0x1B
@@ -335,6 +337,12 @@ func revealPath(p string) {
 	pShellExecuteW.Call(0, uintptr(unsafe.Pointer(utf16p("open"))),
 		uintptr(unsafe.Pointer(utf16p("explorer.exe"))),
 		uintptr(unsafe.Pointer(utf16p("/select,"+p))), 0, swShow)
+}
+
+// lbuttonDown 左键是否还按着（用来兜住「按下去没松手」的假按下状态）
+func lbuttonDown() bool {
+	r, _, _ := pGetKeyState.Call(vkLButton)
+	return int16(r) < 0
 }
 
 func shiftDown() bool {

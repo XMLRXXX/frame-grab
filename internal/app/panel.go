@@ -136,6 +136,8 @@ func (a *App) drawPanel(g *gfx, L *layout) {
 	if a.busy == "batch" {
 		bg = uint32(0x00713e30)
 		tc = uint32(colWhite)
+	} else {
+		bg, _ = a.tone("batch", bg, bg)
 	}
 	g.roundRect(b.Left, b.Top, b.w(), b.h(), btnRad, bg, 0, 0)
 	label := "+ 批量添加帧"
@@ -230,6 +232,17 @@ func (a *App) panelLabel(g *gfx, s string, x, y, w int32) {
 	g.text(s, x, y, w, 18, 11, 700, 0x00ad9682, 0)
 }
 
+// tone 悬停提亮、按下压暗：所有按钮共用这一套，手感才一致
+func (a *App) tone(id string, bg, bord uint32) (uint32, uint32) {
+	switch {
+	case a.press == id:
+		return mix(bg, colBlack, 0.34), mix(bord, colWhite, 0.12)
+	case a.hover == id:
+		return mix(bg, colWhite, 0.05), mix(bord, colWhite, 0.10)
+	}
+	return bg, bord
+}
+
 func (a *App) chip(g *gfx, id, label string, x, y, w int32, active bool) {
 	r := rect{x, y, x + w, y + chipH}
 	a.addHit(id, r, 1)
@@ -244,8 +257,13 @@ func (a *App) chip(g *gfx, id, label string, x, y, w int32, active bool) {
 		bord = uint32(0x006e5533)
 		tc = uint32(0x00f5e7db)
 	}
+	bg, bord = a.tone(id, bg, bord)
+	dy := int32(0)
+	if a.press == id {
+		dy = 1 // 按下时字跟着沉一格
+	}
 	g.roundRect(r.Left, r.Top, r.w(), r.h(), smallRad, bg, bord, 1)
-	g.text(label, r.Left, r.Top, r.w(), r.h(), 12, boolWeight(active), tc, 1)
+	g.text(label, r.Left, r.Top+dy, r.w(), r.h(), 12, boolWeight(active), tc, 1)
 }
 
 func boolWeight(b bool) int32 {
@@ -426,7 +444,7 @@ func (a *App) keyBox(g *gfx, x, y, w int32) {
 	g.text(line2, st.Left+12, st.Top+25, st.w()-24, 16, 11, 500, colMuted, 0)
 }
 
-// rangeBlock 时间区间：IN / OUT 取当前画面时间
+// rangeBlock 时间区间：一条双滑块，绿 IN、橙 OUT，拖哪头画面就跟到哪
 func (a *App) rangeBlock(g *gfx, x, y, w int32) {
 	a.panelLabel(g, "时间区间", x, y, w-52)
 	if a.rangeOn() {
@@ -436,40 +454,103 @@ func (a *App) rangeBlock(g *gfx, x, y, w int32) {
 		g.text("清空", rx, y, lw+8, 18, 11, 500, colMuted, 0)
 	}
 	y += 20
-	bw := (w - 8) / 2
-	a.rangeBtn(g, "range:in", "IN", a.rangeIn, x, y, bw)
-	a.rangeBtn(g, "range:out", "OUT", a.rangeOut, x+bw+8, y, w-bw-8)
-	y += 32
+	a.rangeSlider(g, x, y, w)
+	y += 26
 
-	hint := "点 IN / OUT 取当前画面时间"
-	hintC := uint32(colMuted)
-	if a.rangeOn() {
-		if a.rangeOut > a.rangeIn {
-			hint = fmt.Sprintf("只在 %.2fs – %.2fs 之间抽", a.rangeIn, a.rangeOut)
-		} else {
-			hint = fmt.Sprintf("从 %.2fs 抽到结尾", a.rangeIn)
-		}
-		hintC = colAccent
+	inTxt, outTxt := "--:--.---", "--:--.---"
+	inC, outC := uint32(colHint), uint32(colHint)
+	if a.rangeIn > 0 {
+		inTxt, inC = fmtTime(a.rangeIn), colRangeIn
 	}
-	g.text(hint, x, y+2, w, 16, 11, 500, hintC, 0)
+	if a.rangeOut > 0 {
+		outTxt, outC = fmtTime(a.rangeOut), colRangeOut
+	}
+	g.text("IN "+inTxt, x, y+1, w/2, 16, 11, 600, inC, 0)
+	g.text("OUT "+outTxt, x+w/2, y+1, w/2, 16, 11, 600, outC, 2)
 }
 
-func (a *App) rangeBtn(g *gfx, id, tag string, v float64, x, y, w int32) {
-	on := v > 0
-	bord := uint32(colLine)
-	if on {
-		bord = uint32(colAccent)
+// rangeSlider 滑轨本体：刻度 + 选中区间 + 两个可抓的柄
+func (a *App) rangeSlider(g *gfx, x, y, w int32) {
+	track := rect{x + 7, y + 9, x + w - 7, y + 17}
+	a.rangeTrack = track
+	if !a.ready || a.info.Duration <= 0 {
+		// 没开视频就画个空轨，别留个洞
+		g.roundRect(track.Left, track.Top, track.w(), 8, 4, 0x00352018, 0, 0)
+		g.text("选一个视频才能设区间", x, y+9, w, 16, 11, 500, colHint, 1)
+		a.rangeTrack = rect{}
+		return
 	}
-	r := rect{x, y, x + w, y + 30}
-	a.addHit(id, r, 1)
-	g.roundRect(r.Left, r.Top, r.w(), r.h(), 8, colSurface2, bord, 1)
-	lw := g.textW(tag, 11, 700)
-	g.text(tag, r.Left+9, r.Top, lw+4, r.h(), 11, 700, colMuted, 0)
-	val := "--:--.---"
-	if on {
-		val = fmtTime(v)
+	// 空轨整条都能点，点完就近抓一个柄（挂在柄之前，后加的柄优先命中）
+	a.addHit("range:track", rect{track.Left - 7, y, track.Right + 7, y + 26}, 1)
+
+	for i := 1; i < 10; i++ {
+		tx := track.Left + int32(float64(track.w())*float64(i)/10)
+		g.fill(tx, y+4, 1, 4, 0x003a2a1a)
 	}
-	g.text(val, r.Left+9+lw+6, r.Top, r.w()-18-lw-6, r.h(), 12, 600, colText, 0)
+	g.roundRect(track.Left, track.Top, track.w(), 8, 4, 0x00352018, 0, 0)
+
+	fin, fout := a.rangeFrac()
+	if fout > fin {
+		l := track.Left + int32(float64(track.w()-1)*fin)
+		r := track.Left + int32(float64(track.w()-1)*fout)
+		if r > l {
+			g.roundRect(l, track.Top, r-l, 8, 4, mix(colSurface2, colRangeIn, 0.42), 0, 0)
+		}
+	}
+	a.rangeKnob(g, "range:in", track, fin, true)
+	a.rangeKnob(g, "range:out", track, fout, false)
+}
+
+// rangeKnob 一个柄：12×18 的胶囊，中间两道纹，悬停/按下/拖动都会变色
+func (a *App) rangeKnob(g *gfx, id string, track rect, f float64, isIn bool) {
+	cx := track.Left + int32(float64(track.w()-1)*f)
+	body := rect{cx - 6, track.Top - 5, cx + 6, track.Top + 13}
+	// 命中区比按钮大一圈，鼠标不用像素级对准
+	a.addHit(id, rect{body.Left - 5, body.Top - 3, body.Right + 5, body.Bottom + 5}, 2)
+
+	col := uint32(colRangeOut)
+	if isIn {
+		col = colRangeIn
+	}
+	switch {
+	case a.drag == id:
+		col = mix(col, colWhite, 0.30)
+	case a.press == id:
+		col = mix(col, colWhite, 0.22)
+	case a.hover == id:
+		col = mix(col, colWhite, 0.14)
+	}
+	g.roundRect(body.Left, body.Top, body.w(), body.h(), 4, col, 0, 0)
+	g.fill(cx-2, body.Top+4, 1, 7, mix(col, colBlack, 0.35))
+	g.fill(cx+1, body.Top+4, 1, 7, mix(col, colBlack, 0.35))
+}
+
+// rangeFrac 两柄在轨道上的位置（0–1）：没设过就贴两头
+func (a *App) rangeFrac() (float64, float64) {
+	dur := a.info.Duration
+	if dur <= 0 {
+		return 0, 1
+	}
+	fin, fout := 0.0, 1.0
+	if a.rangeIn > 0 {
+		fin = a.rangeIn / dur
+	}
+	if a.rangeOut > 0 {
+		fout = a.rangeOut / dur
+	}
+	if fin < 0 {
+		fin = 0
+	}
+	if fin > 1 {
+		fin = 1
+	}
+	if fout < 0 {
+		fout = 0
+	}
+	if fout > 1 {
+		fout = 1
+	}
+	return fin, fout
 }
 
 /* ---------------- 媒体信息 ---------------- */

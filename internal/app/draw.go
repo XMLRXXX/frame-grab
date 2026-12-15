@@ -192,10 +192,11 @@ func (a *App) drawVideoCard(g *gfx, L *layout) {
 	a.addHit("repick", rp, 1)
 	rpbg := uint32(0x002f2118)
 	rpbd := uint32(0x004a3324)
-	if a.hover == "repick" {
+	if a.hover == "repick" || a.press == "repick" {
 		rpbg = uint32(0x003a2a1e)
 		rpbd = uint32(colAccent)
 	}
+	rpbg, _ = a.tone("repick", rpbg, rpbd)
 	g.roundRect(rp.Left, rp.Top, rp.w(), rp.h(), 8, rpbg, rpbd, 1)
 	g.text("⇄", rp.Left+11, rp.Top, 16, rp.h(), 13, 700, colAccent, 0)
 	g.text("更换文件", rp.Left+29, rp.Top, rp.w()-34, rp.h(), 12, 700, colAccent, 0)
@@ -235,8 +236,9 @@ func fitRect(box rect, srcW, srcH int32) rect {
 }
 
 func (a *App) drawStage(g *gfx, st rect) {
-	// 拖时间轴时用缩略图拼图顶上，零延迟
-	if a.drag == "timeline" && a.info.Duration > 0 && a.sheetOK && a.sheet != nil {
+	// 拖时间轴、拖区间柄时都用缩略图拼图顶上，零延迟
+	if (a.drag == "timeline" || a.drag == "range:in" || a.drag == "range:out") &&
+		a.info.Duration > 0 && a.sheetOK && a.sheet != nil {
 		dst := fitRect(st, a.sheet.W/10, a.sheet.H/6)
 		g.fill(dst.Left, dst.Top, dst.w(), dst.h(), colBlack)
 		if a.drawSheetCell(g, dst, a.curAt) {
@@ -355,6 +357,10 @@ func (a *App) drawControls(g *gfx, ct rect) {
 			bg = uint32(0x002e2116)
 			tc = colAccent
 		}
+		if a.press == "nav:"+b.id {
+			tc = colAccent
+		}
+		bg, _ = a.tone("nav:"+b.id, bg, colLine)
 		g.roundRect(r.Left, r.Top, r.w(), r.h(), 10, bg, colLine, 1)
 		g.text(b.label, r.Left, r.Top, r.w(), r.h(), 12, 700, tc, 1)
 		x += bw + 6 + gap
@@ -377,6 +383,10 @@ func (a *App) drawControls(g *gfx, ct rect) {
 			bg = uint32(0x002e2116)
 			tc = colAccent
 		}
+		if a.press == "nav:"+b.id {
+			tc = colAccent
+		}
+		bg, _ = a.tone("nav:"+b.id, bg, colLine)
 		g.roundRect(r.Left, r.Top, r.w(), r.h(), 10, bg, colLine, 1)
 		g.text(b.label, r.Left, r.Top, r.w(), r.h(), 12, 700, tc, 1)
 		x += bw + 6 + gap
@@ -387,17 +397,20 @@ func (a *App) drawControls(g *gfx, ct rect) {
 	aw := (ct.w() - 40 - 20) / 3
 	b1 := rect{ct.Left + 20, ay, ct.Left + 20 + aw, ay + 46}
 	a.addHit("jumpfirst", b1, 1)
-	g.roundRect(b1.Left, b1.Top, b1.w(), b1.h(), btnRad, colBtnBg, colLine, 1)
+	bg1, bd1 := a.tone("jumpfirst", uint32(colBtnBg), uint32(colLine))
+	g.roundRect(b1.Left, b1.Top, b1.w(), b1.h(), btnRad, bg1, bd1, 1)
 	g.text("第一帧", b1.Left, b1.Top, b1.w(), b1.h(), 14, 600, 0x00e3d3c7, 1)
 
 	b2 := rect{b1.Right + 10, ay, b1.Right + 10 + aw, ay + 46}
 	a.addHit("capture", b2, 1)
-	g.roundRect(b2.Left, b2.Top, b2.w(), b2.h(), btnRad, colAccent, 0, 0)
+	bg2, bd2 := a.tone("capture", uint32(colAccent), uint32(colAccent))
+	g.roundRect(b2.Left, b2.Top, b2.w(), b2.h(), btnRad, bg2, bd2, 1)
 	g.text("截取此帧", b2.Left, b2.Top, b2.w(), b2.h(), 14, 700, colInk, 1)
 
 	b3 := rect{b2.Right + 10, ay, b2.Right + 10 + aw, ay + 46}
 	a.addHit("jumplast", b3, 1)
-	g.roundRect(b3.Left, b3.Top, b3.w(), b3.h(), btnRad, colBtnBg, colLine, 1)
+	bg3, bd3 := a.tone("jumplast", uint32(colBtnBg), uint32(colLine))
+	g.roundRect(b3.Left, b3.Top, b3.w(), b3.h(), btnRad, bg3, bd3, 1)
 	g.text("最后一帧", b3.Left, b3.Top, b3.w(), b3.h(), 14, 600, 0x00e3d3c7, 1)
 
 	// 快捷键提示

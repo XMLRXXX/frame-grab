@@ -15,6 +15,8 @@ const (
 	colInk      = 0x002a2204 // #04222a
 	colDanger   = 0x007171f8 // #f87171
 	colGreen    = 0x0055c522 // #22c55e
+	colRangeIn  = 0x0055c522 // #22c55e 区间起点（绿）
+	colRangeOut = 0x000b9ef5 // #f59e0b 区间终点（琥珀）
 	colCard     = 0x00190c12 // #0c1219 结果卡底色
 	colBtnBg    = 0x00261b13 // #131b26 按钮底色
 	colBlack    = 0x00000000

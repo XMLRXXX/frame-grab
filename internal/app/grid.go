@@ -122,6 +122,9 @@ func (a *App) drawResults(g *gfx, L *layout) {
 			bg = 0x002f2118
 			tc = colText
 		}
+		if !disabled {
+			bg, bord = a.tone(acts[i].id, bg, bord)
+		}
 		g.roundRect(rr.Left, rr.Top, rr.w(), rr.h(), 8, bg, bord, 1)
 		g.text(acts[i].label, rr.Left, rr.Top, rr.w(), rr.h(), fz, 600, tc, 1)
 		bx -= gapB

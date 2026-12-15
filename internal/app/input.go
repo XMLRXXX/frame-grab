@@ -17,6 +17,12 @@ func (a *App) onMouseMove(x, y int32) {
 		a.scrubTo(x)
 		return
 	}
+	// 拖动区间的两个柄
+	if a.drag == "range:in" || a.drag == "range:out" {
+		a.hover = a.drag
+		a.rangeDragTo(a.drag, x)
+		return
+	}
 	// 拖动滚动条
 	if a.drag == "gridbar" {
 		a.scrollGridBar(y)
@@ -43,6 +49,29 @@ func (a *App) onMouseDown(x, y int32) {
 		return
 	}
 	logf("click %s at %d,%d", h.ID, x, y)
+	a.press = h.ID
+	pInvalidateRect.Call(a.hwnd, 0, 0)
+	if h.ID == "range:in" || h.ID == "range:out" {
+		a.drag = h.ID
+		pSetCapture.Call(a.hwnd)
+		a.rangeDragTo(h.ID, x)
+		return
+	}
+	if h.ID == "range:track" {
+		// 点空白轨道：就近抓一个柄，然后就能一路拖
+		fin, fout := a.rangeFrac()
+		cxIn := a.rangeTrack.Left + int32(float64(a.rangeTrack.w()-1)*fin)
+		cxOut := a.rangeTrack.Left + int32(float64(a.rangeTrack.w()-1)*fout)
+		id := "range:out"
+		if iabs32(x-cxIn) <= iabs32(x-cxOut) {
+			id = "range:in"
+		}
+		a.drag = id
+		a.press = id
+		pSetCapture.Call(a.hwnd)
+		a.rangeDragTo(id, x)
+		return
+	}
 	if h.ID == "timeline" {
 		a.drag = "timeline"
 		pSetCapture.Call(a.hwnd)
@@ -66,6 +95,22 @@ func (a *App) onMouseDown(x, y int32) {
 }
 
 func (a *App) onMouseUp(x, y int32) {
+	a.press = ""
+	if a.drag == "range:in" || a.drag == "range:out" {
+		a.drag = ""
+		pReleaseCapture.Call(a.hwnd)
+		// 松手再解一张真帧，拖的时候先用拼图格顶着
+		a.pending = false
+		a.wantT = a.curAt
+		a.curSeq++
+		req := frameReq{seq: a.curSeq, t: a.wantT, path: a.path, maxW: 1280, format: "jpg"}
+		select {
+		case a.reqCh <- req:
+		default:
+		}
+		pInvalidateRect.Call(a.hwnd, 0, 0)
+		return
+	}
 	if a.drag == "timeline" {
 		a.drag = ""
 		pReleaseCapture.Call(a.hwnd)
@@ -85,7 +130,79 @@ func (a *App) onMouseUp(x, y int32) {
 	}
 }
 
-func (a *App) onDblClick(x, y int32) {}
+func (a *App) onDblClick(x, y int32) {
+	h := a.hitAt(x, y)
+	if h == nil {
+		return
+	}
+	switch h.ID {
+	case "range:in":
+		a.rangeIn = 0
+		a.showToast("区间起点已清除")
+		pInvalidateRect.Call(a.hwnd, 0, 0)
+	case "range:out":
+		a.rangeOut = 0
+		a.showToast("区间终点已清除")
+		pInvalidateRect.Call(a.hwnd, 0, 0)
+	}
+}
+
+// rangeDragTo 把鼠标位置换成时间：两头互相顶，谁被顶到谁跟着走
+func (a *App) rangeDragTo(id string, x int32) {
+	tr := a.rangeTrack
+	dur := a.info.Duration
+	if tr.w() <= 1 || dur <= 0 {
+		return
+	}
+	f := float64(x-tr.Left) / float64(tr.w()-1)
+	if f < 0 {
+		f = 0
+	}
+	if f > 1 {
+		f = 1
+	}
+	t := f * dur
+	step := 1.0 / a.info.FPS
+	if a.info.FPS <= 0 || step <= 0 || step > 1 {
+		step = 0.04
+	}
+	if id == "range:in" {
+		if a.rangeOut > 0 && t > a.rangeOut-step {
+			no := t + step
+			if no > dur {
+				no = dur
+				t = dur - step
+			}
+			if t < 0 {
+				t = 0
+				no = step
+			}
+			a.rangeOut = no
+		}
+		a.rangeIn = t
+	} else {
+		if a.rangeIn > 0 && t < a.rangeIn+step {
+			ni := t - step
+			if ni < 0 {
+				ni = 0
+				t = step
+			}
+			a.rangeIn = ni
+		}
+		a.rangeOut = t
+	}
+	// 画面跟着柄走
+	a.curAt = t
+	a.wantT = t
+	pInvalidateRect.Call(a.hwnd, 0, 0)
+}
+
+func iabs32(v int32) int32 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
 
 func (a *App) onWheel(x, y, delta int32) {
 	L := a.layout()
