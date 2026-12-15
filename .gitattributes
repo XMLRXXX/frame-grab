@@ -1,0 +1,7 @@
+# web/ 下是 WebView2 加载的界面资源，不是项目源码
+# 不加这条的话 GitHub 会把 1220 行的 index.html 算成主力语言，仓库被标成 HTML 项目
+web/* linguist-documentation
+
+# 编译进 exe 的资源文件
+*.syso binary
+*.ico binary
