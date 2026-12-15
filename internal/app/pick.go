@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -18,11 +19,88 @@ const (
 	ofnPathMust   = 0x00000800
 	ofnNoChange   = 0x00000008
 	bifReturnOnly = 0x00000001
-	bifNewDialog  = 0x00000010
+	bifEditBox    = 0x00000010 // BIF_EDITBOX：顶部带路径输入框
+	bifNewDialog  = 0x00000040 // BIF_NEWDIALOGSTYLE：新版对话框，能拖边框改大小；要求先 CoInitializeEx
 
 	bffmInitialized  = 1
 	bffmSetSelection = 0x0467 // WM_USER + 103：BFFM_SETSELECTIONW
+
+	gwlStyle        = 0xFFFFFFF0 // GWL_STYLE = -16（uintptr 用补码）
+	wsMaximizeBox   = 0x00010000
+	wsThickFrame    = 0x00040000
+	swpNoSize       = 0x0001
+	swpNoMove       = 0x0002
+	swpFrameChanged = 0x0020
 )
+
+// 新版浏览文件夹对话框自带可拖拽的边框，但 Shell 没给它最大化按钮。
+// SHBrowseForFolder 是模态的、跑在自己的消息循环里，主线程调它之后回不来，
+// 所以另起一个 goroutine 轮询，等 "#32770" 对话框出现在本进程名下就补上 WS_MAXIMIZEBOX。
+var (
+	dlgEnumPid   uint32
+	dlgEnumFound uintptr
+	dlgEnumCB    = syscall.NewCallback(func(hwnd, lp uintptr) uintptr {
+		var pid uint32
+		pGetWindowThreadPid.Call(hwnd, uintptr(unsafe.Pointer(&pid)))
+		if pid != dlgEnumPid {
+			return 1
+		}
+		if v, _, _ := pIsWindowVisible.Call(hwnd); v == 0 {
+			return 1
+		}
+		var cls [32]uint16
+		pGetClassNameW.Call(hwnd, uintptr(unsafe.Pointer(&cls[0])), 32)
+		if syscall.UTF16ToString(cls[:]) == "#32770" {
+			dlgEnumFound = hwnd
+			return 0
+		}
+		return 1
+	})
+)
+
+func patchFolderDialog(stop <-chan struct{}) {
+	dlgEnumPid = uint32(os.Getpid())
+	t := time.NewTicker(25 * time.Millisecond)
+	defer t.Stop()
+	deadline := time.Now().Add(20 * time.Second)
+	var foundAt time.Time
+	for time.Now().Before(deadline) {
+		select {
+		case <-stop:
+			return
+		case <-t.C:
+		}
+		dlgEnumFound = 0
+		pEnumWindows.Call(dlgEnumCB, 0)
+		h := dlgEnumFound
+		if h == 0 {
+			continue
+		}
+		if foundAt.IsZero() {
+			foundAt = time.Now()
+		}
+		st, _, _ := pGetWindowLongPtrW.Call(h, gwlStyle)
+		// 壳先把窗口建出来，过一会儿才把样式换成新版（带 WS_THICKFRAME）。
+		// 所以等到厚边框出现再补最大化位，否则补上的位可能被壳随后整段覆盖掉。
+		if st&wsThickFrame != 0 {
+			if st&wsMaximizeBox == 0 {
+				pSetWindowLongPtrW.Call(h, gwlStyle, st|wsMaximizeBox)
+				pSetWindowPos.Call(h, 0, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoZOrder|swpFrameChanged)
+				logf("pickFolder: dialog style 0x%X -> 0x%X (maximize box enabled)", st, st|wsMaximizeBox)
+			}
+			return
+		}
+		if time.Since(foundAt) > 3*time.Second {
+			// 3 秒还没等到新版样式（理论上不会发生），有一把就补一把
+			if st&wsMaximizeBox == 0 {
+				pSetWindowLongPtrW.Call(h, gwlStyle, st|wsMaximizeBox)
+				pSetWindowPos.Call(h, 0, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoZOrder|swpFrameChanged)
+				logf("pickFolder: fallback style 0x%X -> 0x%X", st, st|wsMaximizeBox)
+			}
+			return
+		}
+	}
+}
 
 // browseCallback 在文件夹对话框刚建好时把初始目录选中（wParam=TRUE 表示传的是路径字符串）
 var browseCallback = syscall.NewCallback(func(hwnd, umsg, lp, data uintptr) uintptr {
@@ -119,7 +197,7 @@ func (a *App) pickFolder(title string, initDir string) string {
 		Owner:       a.hwnd,
 		DisplayName: &buf[0],
 		Title:       utf16p(title),
-		Flags:       bifReturnOnly | bifNewDialog,
+		Flags:       bifReturnOnly | bifNewDialog | bifEditBox,
 	}
 	var keep *uint16
 	if initDir != "" {
@@ -129,7 +207,10 @@ func (a *App) pickFolder(title string, initDir string) string {
 			bi.Param = uintptr(unsafe.Pointer(keep))
 		}
 	}
+	stopWatch := make(chan struct{})
+	go patchFolderDialog(stopWatch)
 	pidl, lastErr, _ := pSHBrowseFolder.Call(uintptr(unsafe.Pointer(&bi)))
+	close(stopWatch)
 	runtime.KeepAlive(keep)
 	if pidl == 0 {
 		logf("pickFolder: SHBrowseForFolder returned 0, lastErr=%d", lastErr)

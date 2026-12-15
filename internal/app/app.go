@@ -221,6 +221,8 @@ func Run(version string, args []string) {
 	logf("run() enter, args=%v", args)
 
 	setDpiAware()
+	// BIF_NEWDIALOGSTYLE 的新版文件夹对话框要求调用线程先初始化 COM（单线程套间）
+	pCoInitializeEx.Call(0, 2) // COINIT_APARTMENTTHREADED
 
 	if !singleInstance() {
 		logf("another instance is running, exit")

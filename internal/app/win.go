@@ -16,6 +16,7 @@ var (
 	shell32  = syscall.NewLazyDLL("shell32.dll")
 	comdlg32 = syscall.NewLazyDLL("comdlg32.dll")
 	dwmapi   = syscall.NewLazyDLL("dwmapi.dll")
+	ole32    = syscall.NewLazyDLL("ole32.dll")
 
 	pRegisterClassExW = user32.NewProc("RegisterClassExW")
 	pCreateWindowExW  = user32.NewProc("CreateWindowExW")
@@ -102,6 +103,15 @@ var (
 
 	pGetOpenFileNameW = comdlg32.NewProc("GetOpenFileNameW")
 	pDwmSetAttr       = dwmapi.NewProc("DwmSetWindowAttribute")
+	pCoInitializeEx   = ole32.NewProc("CoInitializeEx")
+
+	// 选文件夹对话框（SHBrowseForFolder）建好后补上最大化按钮用
+	pEnumWindows         = user32.NewProc("EnumWindows")
+	pGetWindowThreadPid  = user32.NewProc("GetWindowThreadProcessId")
+	pGetClassNameW       = user32.NewProc("GetClassNameW")
+	pIsWindowVisible     = user32.NewProc("IsWindowVisible")
+	pGetWindowLongPtrW   = user32.NewProc("GetWindowLongPtrW")
+	pSetWindowLongPtrW   = user32.NewProc("SetWindowLongPtrW")
 )
 
 const (
