@@ -1,0 +1,357 @@
+//go:build windows
+
+package app
+
+import (
+	"strconv"
+	"strings"
+	"time"
+)
+
+func (a *App) onMouseMove(x, y int32) {
+	a.mouseX, a.mouseY = x, y
+
+	// 拖动时间轴
+	if a.drag == "timeline" {
+		a.scrubTo(x)
+		return
+	}
+	// 拖动滚动条
+	if a.drag == "gridbar" {
+		a.scrollGridBar(y)
+		return
+	}
+
+	h := a.hitAt(x, y)
+	prev := a.hover
+	if h != nil {
+		a.hover = h.ID
+	} else {
+		a.hover = ""
+	}
+	if prev != a.hover {
+		pInvalidateRect.Call(a.hwnd, 0, 0)
+	}
+}
+
+func (a *App) onMouseDown(x, y int32) {
+	h := a.hitAt(x, y)
+	if h == nil {
+		a.focus = ""
+		return
+	}
+	if h.ID == "timeline" {
+		a.drag = "timeline"
+		pSetCapture.Call(a.hwnd)
+		a.scrubTo(x)
+		return
+	}
+	if h.ID == "input" {
+		a.focus = "input"
+		pSetFocus.Call(a.hwnd)
+		pInvalidateRect.Call(a.hwnd, 0, 0)
+		return
+	}
+	a.focus = ""
+	a.click(h.ID)
+}
+
+func (a *App) onMouseUp(x, y int32) {
+	if a.drag == "timeline" {
+		a.drag = ""
+		pReleaseCapture.Call(a.hwnd)
+		a.pending = false
+		a.wantT = a.curAt
+		a.curSeq++
+		req := frameReq{seq: a.curSeq, t: a.wantT, path: a.path, maxW: 1280, format: "jpg"}
+		select {
+		case a.reqCh <- req:
+		default:
+		}
+		return
+	}
+	if a.drag == "gridbar" {
+		a.drag = ""
+		pReleaseCapture.Call(a.hwnd)
+	}
+}
+
+func (a *App) onDblClick(x, y int32) {}
+
+func (a *App) onWheel(x, y, delta int32) {
+	L := a.layout()
+	// 在结果网格内滚网格
+	if L.results.in(x, y-a.scroll) {
+		a.gridScroll -= delta * 60
+		pInvalidateRect.Call(a.hwnd, 0, 0)
+		return
+	}
+	a.scroll -= delta * 60
+	if a.scroll < 0 {
+		a.scroll = 0
+	}
+	if a.scroll > L.scrollMax {
+		a.scroll = L.scrollMax
+	}
+	pInvalidateRect.Call(a.hwnd, 0, 0)
+}
+
+func (a *App) scrollGridBar(y int32) {
+	L := a.layout()
+	gridTop := L.results.Top + 60 - a.scroll
+	gridH := L.results.h() - 76
+	if gridH <= 0 || a.gridMax <= 0 {
+		return
+	}
+	f := float64(y-gridTop) / float64(gridH)
+	if f < 0 {
+		f = 0
+	}
+	if f > 1 {
+		f = 1
+	}
+	a.gridScroll = int32(f * float64(a.gridMax))
+	pInvalidateRect.Call(a.hwnd, 0, 0)
+}
+
+// scrubTo 拖动时间轴：先用缩略图带的格子顶上，零延迟
+func (a *App) scrubTo(x int32) {
+	L := a.layout()
+	tl := a.timelineRect(L)
+	if tl.w() <= 12 || a.info.Duration <= 0 {
+		return
+	}
+	f := float64(x-(tl.Left+20)) / float64(tl.w()-40)
+	if f < 0 {
+		f = 0
+	}
+	if f > 1 {
+		f = 1
+	}
+	a.curAt = f * a.info.Duration
+	a.wantT = a.curAt
+	pInvalidateRect.Call(a.hwnd, 0, 0)
+}
+
+func (a *App) timelineRect(L *layout) rect {
+	v := L.video
+	stageH := v.h() - 44 - timelineH - ctrlH
+	return rect{v.Left, v.Top + 44 + stageH, v.Right, v.Top + 44 + stageH + timelineH}
+}
+
+/* ---------------- 键盘 ---------------- */
+
+func (a *App) onKey(vk int32) {
+	if a.focus == "input" {
+		switch vk {
+		case vkBack:
+			s := a.inputText()
+			if len(s) > 0 {
+				r := []rune(s)
+				a.setInputText(string(r[:len(r)-1]))
+			}
+			pInvalidateRect.Call(a.hwnd, 0, 0)
+			return
+		case vkEsc:
+			a.focus = ""
+			pInvalidateRect.Call(a.hwnd, 0, 0)
+			return
+		}
+		return
+	}
+	if !a.ready {
+		return
+	}
+	step := 1.0 / a.info.FPS
+	if shiftDown() {
+		step = 1.0
+	}
+	switch vk {
+	case vkLeft:
+		a.seek(a.curAt - step)
+	case vkRight:
+		a.seek(a.curAt + step)
+	case vkHome:
+		a.seek(0)
+	case vkEnd:
+		a.seek(a.info.Duration - step)
+	case vkC:
+		a.captureFrame()
+	case vkDel:
+		if len(a.frames) > 0 {
+			a.deleteSelected()
+		}
+	}
+}
+
+func (a *App) onChar(r rune) {
+	if a.focus != "input" {
+		return
+	}
+	if r < 32 || r == 127 {
+		return
+	}
+	s := a.inputText()
+	if len(s) >= 40 {
+		return
+	}
+	a.setInputText(s + string(r))
+	pInvalidateRect.Call(a.hwnd, 0, 0)
+}
+
+/* ---------------- 点击分发 ---------------- */
+
+func (a *App) click(id string) {
+	switch {
+	case id == "pick":
+		a.pickVideo(false)
+	case id == "dropzone":
+		a.pickVideo(false)
+	case strings.HasPrefix(id, "nav:"):
+		a.nav(id[4:])
+	case id == "jumpfirst":
+		a.seek(0)
+	case id == "jumplast":
+		a.seek(a.info.Duration - 1.0/a.info.FPS)
+	case id == "capture":
+		a.captureFrame()
+	case strings.HasPrefix(id, "mode:"):
+		a.mode = id[5:]
+		a.focus = ""
+		pInvalidateRect.Call(a.hwnd, 0, 0)
+	case strings.HasPrefix(id, "quick:"):
+		a.modeVal = id[6:]
+		pInvalidateRect.Call(a.hwnd, 0, 0)
+	case strings.HasPrefix(id, "fmt:"):
+		a.format = id[4:]
+		pInvalidateRect.Call(a.hwnd, 0, 0)
+	case strings.HasPrefix(id, "size:"):
+		if v, err := strconv.Atoi(id[5:]); err == nil {
+			a.sizeSel = v
+		}
+		pInvalidateRect.Call(a.hwnd, 0, 0)
+	case strings.HasPrefix(id, "fps:"):
+		if v, err := strconv.Atoi(id[4:]); err == nil {
+			a.fpsSel = v
+		}
+		pInvalidateRect.Call(a.hwnd, 0, 0)
+	case id == "batch":
+		if a.busy == "batch" {
+			a.cancelBatch()
+		} else {
+			a.startBatch()
+		}
+	case id == "tab:frames":
+		a.tab = "frames"
+		pInvalidateRect.Call(a.hwnd, 0, 0)
+	case id == "tab:queue":
+		a.tab = "queue"
+		pInvalidateRect.Call(a.hwnd, 0, 0)
+	case id == "selall":
+		for _, f := range a.frames {
+			f.Sel = true
+		}
+		pInvalidateRect.Call(a.hwnd, 0, 0)
+	case id == "selnone":
+		for _, f := range a.frames {
+			f.Sel = false
+		}
+		pInvalidateRect.Call(a.hwnd, 0, 0)
+	case id == "clearall":
+		if len(a.frames) == 0 {
+			return
+		}
+		if askYesNo("清空全部", "要清空所有已截取的帧吗？清空后不能恢复。") {
+			for _, f := range a.frames {
+				if f.Img != nil {
+					f.Img.free()
+				}
+			}
+			a.frames = nil
+			a.gridScroll = 0
+			pInvalidateRect.Call(a.hwnd, 0, 0)
+		}
+	case id == "zip":
+		a.exportZip()
+	case id == "qadd":
+		a.pickVideo(true)
+	case id == "qclear":
+		a.queue = nil
+		pInvalidateRect.Call(a.hwnd, 0, 0)
+	case id == "qrun":
+		a.runQueue()
+	case id == "ver":
+		a.showAbout()
+	case strings.HasPrefix(id, "frame:"):
+		a.frameAction(id)
+	}
+}
+
+func (a *App) nav(k string) {
+	step := 1.0 / a.info.FPS
+	switch k {
+	case "first":
+		a.seek(0)
+	case "last":
+		a.seek(a.info.Duration - step)
+	case "prevframe":
+		a.seek(a.curAt - step)
+	case "nextframe":
+		a.seek(a.curAt + step)
+	case "prevsec":
+		a.seek(a.curAt - 1)
+	case "nextsec":
+		a.seek(a.curAt + 1)
+	}
+}
+
+func (a *App) seek(t float64) {
+	if !a.ready {
+		return
+	}
+	if t < 0 {
+		t = 0
+	}
+	if t > a.info.Duration-0.001 {
+		t = a.info.Duration - 0.001
+	}
+	if t < 0 {
+		t = 0
+	}
+	a.curAt = t
+	a.wantT = t
+	a.pending = false
+	a.curSeq++
+	req := frameReq{seq: a.curSeq, t: t, path: a.path, maxW: 1280, format: "jpg"}
+	select {
+	case a.reqCh <- req:
+	default:
+	}
+	pInvalidateRect.Call(a.hwnd, 0, 0)
+}
+
+func (a *App) frameAction(id string) {
+	parts := strings.Split(id, "#")
+	if len(parts) < 2 {
+		return
+	}
+	idx, err := strconv.Atoi(strings.TrimPrefix(parts[0], "frame:"))
+	if err != nil || idx < 0 || idx >= len(a.frames) {
+		return
+	}
+	f := a.frames[idx]
+	switch parts[1] {
+	case "sel", "i":
+		f.Sel = !f.Sel
+	case "dl":
+		a.saveOne(f)
+	case "del":
+		if f.Img != nil {
+			f.Img.free()
+		}
+		a.frames = append(a.frames[:idx], a.frames[idx+1:]...)
+	}
+	pInvalidateRect.Call(a.hwnd, 0, 0)
+}
+
+func nowMs() int64 { return time.Now().UnixNano() / 1e6 }

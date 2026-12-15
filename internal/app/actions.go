@@ -1,0 +1,391 @@
+//go:build windows
+
+package app
+
+import (
+	"archive/zip"
+	"bytes"
+	"fmt"
+	"image"
+	_ "image/jpeg"
+	"image/png"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	_ "golang.org/x/image/webp"
+
+	"tinytools/frame-grab/internal/ffmpeg"
+)
+
+func planFor(mode string, val float64, times string, dur, fps float64) []float64 {
+	return ffmpeg.BuildPlan(mode, val, times, dur, fps)
+}
+
+func decodeToBitmap(raw []byte) *bitmap {
+	if len(raw) == 0 {
+		return nil
+	}
+	img, _, err := image.Decode(bytes.NewReader(raw))
+	if err != nil {
+		return nil
+	}
+	return imageToBitmap(img)
+}
+
+/* ---------------- 打开视频 ---------------- */
+
+func (a *App) openVideo(path string) {
+	st, err := os.Stat(path)
+	if err != nil || st.IsDir() {
+		a.showToast("这个路径不是一个文件")
+		return
+	}
+	a.showToast("正在读取视频信息…")
+	info := ffmpeg.Probe(path)
+	if !info.OK {
+		messageBox("打不开这个视频", info.Err)
+		return
+	}
+	a.path = path
+	a.name = filepath.Base(path)
+	a.info = info
+	a.ready = true
+	a.curAt = 0
+	a.wantT = 0
+	a.frames = nil
+	a.queue = nil
+	a.tab = "frames"
+	a.scroll = 0
+	if a.sheet != nil {
+		a.sheet.free()
+		a.sheet = nil
+	}
+	a.sheetOK = false
+	if a.curBmp != nil {
+		a.curBmp.free()
+		a.curBmp = nil
+	}
+	a.showToast(fmt.Sprintf("已打开 · %d×%d · %s", info.Width, info.Height, fmtTime(info.Duration)))
+	a.seek(0)
+	// 缩略图带异步生成
+	select {
+	case a.sheetCh <- path:
+	default:
+	}
+	pInvalidateRect.Call(a.hwnd, 0, 0)
+}
+
+/* ---------------- 单帧截取 ---------------- */
+
+func (a *App) captureFrame() {
+	if !a.ready {
+		return
+	}
+	t := a.curAt
+	a.showToast("正在截取…")
+	go func() {
+		raw, err := ffmpeg.Frame(a.path, t, a.maxWValue(), a.format)
+		if err != nil {
+			a.uiToast("截取失败：" + err.Error())
+			return
+		}
+		bm := decodeToBitmap(raw)
+		if bm == nil {
+			a.uiToast("截取失败：图片解码失败")
+			return
+		}
+		a.mu.Lock()
+		a.seqNum++
+		f := &Frame{Time: t, Num: int(t*a.info.FPS) + 1, Img: bm, Raw: raw, Ext: a.format, Sel: true}
+		a.frames = append(a.frames, f)
+		n := len(a.frames)
+		a.mu.Unlock()
+		a.uiToast(fmt.Sprintf("已截取第 %d 帧 · 共 %d 张", f.Num, n))
+	}()
+}
+
+func (a *App) uiToast(s string) {
+	a.toast = s
+	a.toastAt = time.Now()
+	pPostMessageW.Call(a.hwnd, wmApp, 0, 0)
+	pInvalidateRect.Call(a.hwnd, 0, 0)
+}
+
+/* ---------------- 批量 ---------------- */
+
+func (a *App) startBatch() {
+	plan := a.currentPlan()
+	if len(plan) == 0 {
+		a.showToast("这个参数算不出任何帧，检查一下间隔")
+		return
+	}
+	if len(plan) > 600 {
+		if !askYesNo("帧数很多", fmt.Sprintf("这个参数会抽出 %d 张，可能要好几分钟。继续吗？", len(plan))) {
+			return
+		}
+	}
+	a.busy = "batch"
+	a.progCur = 0
+	a.progMax = int32(len(plan))
+	atomic.StoreInt32(&a.batchStop, 0)
+	pInvalidateRect.Call(a.hwnd, 0, 0)
+
+	path := a.path
+	format := a.format
+	maxW := a.maxWValue()
+	fps := a.info.FPS
+	go func() {
+		for i, t := range plan {
+			if atomic.LoadInt32(&a.batchStop) == 1 {
+				break
+			}
+			raw, err := ffmpeg.Frame(path, t, maxW, format)
+			if err == nil {
+				if bm := decodeToBitmap(raw); bm != nil {
+					a.mu.Lock()
+					a.seqNum++
+					a.frames = append(a.frames, &Frame{
+						Time: t, Num: int(t*fps) + 1, Img: bm, Raw: raw, Ext: format, Sel: true,
+					})
+					a.mu.Unlock()
+				}
+			}
+			atomic.StoreInt32(&a.progCur, int32(i+1))
+			pPostMessageW.Call(a.hwnd, wmApp, 0, 0)
+			pInvalidateRect.Call(a.hwnd, 0, 0)
+		}
+		atomic.StoreInt32(&a.progCur, 0)
+		atomic.StoreInt32(&a.batchDone, 1)
+		pPostMessageW.Call(a.hwnd, wmApp, 0, 0)
+		pInvalidateRect.Call(a.hwnd, 0, 0)
+	}()
+}
+
+func (a *App) cancelBatch() {
+	atomic.StoreInt32(&a.batchStop, 1)
+	a.showToast("正在停止…")
+}
+
+/* ---------------- 导出 ---------------- */
+
+func (a *App) saveOne(f *Frame) {
+	dir := a.pickFolder("选择保存这一帧的文件夹")
+	if dir == "" {
+		return
+	}
+	name := fmt.Sprintf("%s_%s.%s", fileBase(a.name), tsName(f.Time), f.Ext)
+	dst := filepath.Join(dir, name)
+	if err := os.WriteFile(dst, f.Raw, 0o644); err != nil {
+		messageBox("保存失败", err.Error())
+		return
+	}
+	a.showToast("已保存 " + name)
+	revealPath(dst)
+}
+
+func (a *App) exportZip() {
+	a.mu.Lock()
+	var sel []*Frame
+	for _, f := range a.frames {
+		if f.Sel {
+			sel = append(sel, f)
+		}
+	}
+	a.mu.Unlock()
+	if len(sel) == 0 {
+		a.showToast("先勾选要导出的帧")
+		return
+	}
+	dir := a.pickFolder(fmt.Sprintf("选择保存 ZIP 的文件夹（%d 张）", len(sel)))
+	if dir == "" {
+		return
+	}
+	name := fmt.Sprintf("%s_抽帧_%d张.zip", fileBase(a.name), len(sel))
+	dst := filepath.Join(dir, name)
+
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	used := map[string]int{}
+	for _, f := range sel {
+		fn := fmt.Sprintf("%s_%s.%s", fileBase(a.name), tsName(f.Time), f.Ext)
+		if c, ok := used[fn]; ok {
+			used[fn] = c + 1
+			fn = fmt.Sprintf("%s_%s_%d.%s", fileBase(a.name), tsName(f.Time), c+1, f.Ext)
+		} else {
+			used[fn] = 1
+		}
+		w, err := zw.Create(fn)
+		if err != nil {
+			continue
+		}
+		_, _ = w.Write(f.Raw)
+	}
+	_ = zw.Close()
+	if err := os.WriteFile(dst, buf.Bytes(), 0o644); err != nil {
+		messageBox("导出失败", err.Error())
+		return
+	}
+	a.showToast("已导出 " + name)
+	revealPath(dst)
+}
+
+func tsName(t float64) string {
+	ms := int(t*1000 + 0.5)
+	h := ms / 3600000
+	m := (ms % 3600000) / 60000
+	s := (ms % 60000) / 1000
+	f := ms % 1000
+	if h > 0 {
+		return fmt.Sprintf("%d-%02d-%02d-%03d", h, m, s, f)
+	}
+	return fmt.Sprintf("%02d-%02d-%03d", m, s, f)
+}
+
+func (a *App) deleteSelected() {
+	kept := a.frames[:0]
+	for _, f := range a.frames {
+		if f.Sel {
+			if f.Img != nil {
+				f.Img.free()
+			}
+			continue
+		}
+		kept = append(kept, f)
+	}
+	a.frames = kept
+	pInvalidateRect.Call(a.hwnd, 0, 0)
+}
+
+/* ---------------- 队列 ---------------- */
+
+func (a *App) addToQueue(paths []string) {
+	for _, p := range paths {
+		a.queue = append(a.queue, &QueueItem{Path: p, Name: filepath.Base(p), State: "idle"})
+	}
+	a.tab = "queue"
+	a.showToast(fmt.Sprintf("已加入队列，共 %d 个", len(a.queue)))
+	pInvalidateRect.Call(a.hwnd, 0, 0)
+}
+
+func (a *App) runQueue() {
+	if a.queueRun || len(a.queue) == 0 {
+		return
+	}
+	a.queueRun = true
+	atomic.StoreInt32(&a.queueStop, 0)
+	plan := planFor(a.mode, a.modeValue(), a.timeText, 0, 0)
+	_ = plan
+	format := a.format
+	maxW := a.maxWValue()
+	mode := a.mode
+	val := a.modeValue()
+	times := a.timeText
+
+	dir := a.pickFolder("选择队列结果存放的文件夹")
+	if dir == "" {
+		a.queueRun = false
+		return
+	}
+
+	go func() {
+		for _, q := range a.queue {
+			if atomic.LoadInt32(&a.queueStop) == 1 {
+				q.State = "idle"
+				break
+			}
+			q.State = "run"
+			pPostMessageW.Call(a.hwnd, wmApp, 0, 0)
+			pInvalidateRect.Call(a.hwnd, 0, 0)
+
+			info := ffmpeg.Probe(q.Path)
+			if !info.OK {
+				q.State = "fail"
+				q.Msg = "读不出视频"
+				pInvalidateRect.Call(a.hwnd, 0, 0)
+				continue
+			}
+			pts := ffmpeg.BuildPlan(mode, val, times, info.Duration, info.FPS)
+			if len(pts) == 0 {
+				q.State = "fail"
+				q.Msg = "参数算不出帧"
+				pInvalidateRect.Call(a.hwnd, 0, 0)
+				continue
+			}
+			// 每个视频单独一个 zip
+			var buf bytes.Buffer
+			zw := zip.NewWriter(&buf)
+			okCount := 0
+			base := strings.TrimSuffix(q.Name, filepath.Ext(q.Name))
+			for i, t := range pts {
+				if atomic.LoadInt32(&a.queueStop) == 1 {
+					break
+				}
+				raw, err := ffmpeg.Frame(q.Path, t, maxW, format)
+				if err == nil {
+					w, err := zw.Create(fmt.Sprintf("%s_%s.%s", base, tsName(t), format))
+					if err == nil {
+						_, _ = w.Write(raw)
+						okCount++
+					}
+				}
+				q.Count = int(float64(i+1) / float64(len(pts)) * 100)
+				pInvalidateRect.Call(a.hwnd, 0, 0)
+			}
+			_ = zw.Close()
+			if okCount == 0 {
+				q.State = "fail"
+				q.Msg = "一张都没取出来"
+				pInvalidateRect.Call(a.hwnd, 0, 0)
+				continue
+			}
+			out := filepath.Join(dir, fmt.Sprintf("%s_抽帧_%d张.zip", base, okCount))
+			if err := os.WriteFile(out, buf.Bytes(), 0o644); err != nil {
+				q.State = "fail"
+				q.Msg = "写文件失败"
+			} else {
+				q.State = "done"
+				q.Out = out
+				q.Count = okCount
+			}
+			pInvalidateRect.Call(a.hwnd, 0, 0)
+		}
+		a.queueRun = false
+		a.uiToast("队列处理结束")
+	}()
+}
+
+/* ---------------- 调试截图 ---------------- */
+
+func (a *App) saveShot() {
+	if a.buf == nil {
+		pPostQuitMessage.Call(0)
+		return
+	}
+	img := bitmapToImage(a.buf)
+	if img != nil {
+		if f, err := os.Create(a.shotPath); err == nil {
+			_ = png.Encode(f, img)
+			_ = f.Close()
+		}
+	}
+	logf("shot saved: %s", a.shotPath)
+	pPostQuitMessage.Call(0)
+}
+
+/* ---------------- 关于 ---------------- */
+
+func (a *App) showAbout() {
+	msg := "FrameGrab 视频抽帧  v" + appVersion + "\n\n" +
+		"原生 Win32 版本，不依赖浏览器内核。\n" +
+		"取帧由内置 ffmpeg 完成，任何格式都不用另装解码器。\n\n" +
+		"快捷键：\n" +
+		"  ← / →        前后一帧\n" +
+		"  Shift + ←/→  前后一秒\n" +
+		"  Home / End   跳到首尾\n" +
+		"  C             截取当前帧\n\n" +
+		"缓存目录：" + dataDir()
+	messageBox("关于 FrameGrab", msg)
+}

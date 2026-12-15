@@ -1,0 +1,596 @@
+//go:build windows
+
+package app
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+	"unsafe"
+
+	"tinytools/frame-grab/internal/ffmpeg"
+)
+
+const appTitle = "FrameGrab 视频抽帧"
+const winClass = "FrameGrabNativeWnd"
+
+var appVersion = "dev"
+
+var (
+	mainWindow  uintptr
+	mutexHandle uintptr
+	wndProcRef  uintptr
+	theApp      *App
+)
+
+type Frame struct {
+	Time float64
+	Num  int
+	Img  *bitmap
+	Raw  []byte
+	Ext  string
+	Sel  bool
+}
+
+type QueueItem struct {
+	Path  string
+	Name  string
+	State string // idle / run / done / fail
+	Msg   string
+	Out   string
+	Count int
+}
+
+type hit struct {
+	ID   string
+	R    rect
+	Cur  int32 // 0 箭头 1 手 2 文本
+	Data string
+}
+
+type App struct {
+	hwnd  uintptr
+	scale float64
+	W, H  int32 // 客户区物理像素
+
+	// 视频
+	path  string
+	name  string
+	info  ffmpeg.Info
+	ready bool
+
+	// 预览
+	curBmp  *bitmap
+	curAt   float64
+	curSeq  int
+	wantT   float64
+	pending bool
+
+	// 缩略图带（拖动时零延迟预览）
+	sheet    *bitmap
+	sheetCol int32
+	sheetDur float64
+	sheetOK  bool
+
+	// 参数
+	mode     string
+	modeVal  string // 输入框文本
+	timeText string
+	format   string
+	sizeSel  int // 0 原始 1 1920 2 1280
+	fpsSel   int // 0=30 1=60 2=24 3=25
+
+	// 结果
+	frames []*Frame
+	seqNum int
+
+	// 队列
+	queue    []*QueueItem
+	queueRun bool
+	queueStop int32
+
+	// 交互
+	hits     []hit
+	hover    string
+	mouseX   int32
+	mouseY   int32
+	drag     string
+	dragDX   int32
+	scroll   int32
+	scrollMax int32
+	caret    int32
+	focus    string
+	toast    string
+	toastAt  time.Time
+	busy     string // 正在跑的批量，空表示空闲
+	progCur  int32
+	progMax  int32
+
+	// 并发
+	mu        sync.Mutex
+	batchStop int32
+	batchDone int32
+
+	// 调试截图
+	shotPath string
+	shotAt   time.Time
+	shotDone bool
+
+	// 视图
+	tab        string
+	gridScroll int32
+	gridMax    int32
+	buf        *bitmap
+	ffReady    bool
+
+	// 异步
+	reqCh   chan frameReq
+	resCh   chan frameRes
+	sheetCh chan string
+	sheetRes chan *bitmap
+	repaint  chan struct{}
+}
+
+type frameReq struct {
+	seq    int
+	t      float64
+	path   string
+	maxW   int
+	format string
+}
+
+type frameRes struct {
+	seq int
+	t   float64
+	raw []byte
+	err error
+}
+
+/* ---------------- 入口 ---------------- */
+
+func Run(version string, args []string) {
+	appVersion = version
+	logf("run() enter, args=%v", args)
+
+	setDpiAware()
+
+	if !singleInstance() {
+		logf("another instance is running, exit")
+		return
+	}
+
+	logf("building app state")
+	a := &App{
+		mode:     "sec",
+		modeVal:  "1",
+		timeText: "1, 3, 5",
+		format:   "png",
+		sizeSel:  1,
+		fpsSel:   0,
+		reqCh:    make(chan frameReq, 4),
+		resCh:    make(chan frameRes, 4),
+		sheetCh:  make(chan string, 1),
+		sheetRes: make(chan *bitmap, 1),
+		repaint:  make(chan struct{}, 1),
+	}
+	theApp = a
+
+	ffmpeg.DataDir = dataDir
+	ffmpeg.HideWin = ffmpeg.HideWindow
+	a.ffReady = ffmpeg.Ready()
+
+	go a.frameWorker()
+	go a.sheetWorker()
+
+	logf("registering window class")
+	hInst, _, _ := pGetModuleHandle.Call(0)
+	proc := syscall.NewCallback(wndProc)
+	wndProcRef = proc
+	icon, _, _ := pLoadImageW.Call(hInst, 1, 1, 0, 0, 0x00008040)
+
+	cls := wndClassEx{
+		Style:      csHRedraw | csVRedraw,
+		WndProc:    proc,
+		Instance:   hInst,
+		Icon:       icon,
+		IconSm:     icon,
+		Cursor:     mustCursor(idcArrow),
+		Background: 0,
+	}
+	cls.Size = uint32(unsafe.Sizeof(cls))
+	cname := utf16p(winClass)
+	cls.ClassName = cname
+	if r, _, _ := pRegisterClassExW.Call(uintptr(unsafe.Pointer(&cls))); r == 0 {
+		messageBox("FrameGrab", "窗口类注册失败，程序无法启动。")
+		return
+	}
+
+	var files []string
+	shot := ""
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--shot":
+			if i+1 < len(args) {
+				shot = args[i+1]
+				i++
+			}
+		default:
+			files = append(files, args[i])
+		}
+	}
+	a.shotPath = shot
+
+	logf("creating window")
+	title := utf16p(appTitle)
+	hwnd, _, _ := pCreateWindowExW.Call(
+		wsExAppWindow, uintptr(unsafe.Pointer(cname)), uintptr(unsafe.Pointer(title)),
+		wsOverlappedWindow, 0, 0, 1200, 800, 0, 0, hInst, 0)
+	if hwnd == 0 {
+		messageBox("FrameGrab", "窗口创建失败，程序无法启动。")
+		return
+	}
+	logf("window created %#x", hwnd)
+	a.hwnd = hwnd
+	mainWindow = hwnd
+
+	a.darkTitleBar()
+	pDragAcceptFiles.Call(hwnd, 1, 0, 0, 0)
+
+	a.scale = float64(dpiOf(hwnd)) / 96.0
+	a.fitWindow()
+
+	if a.shotPath != "" {
+		// 同步渲染一次并存图，用于自动验证界面，不进消息循环
+		if len(files) > 0 && files[0] != "" {
+			a.loadSync(files[0])
+		}
+		a.W, a.H = a.s(designW), a.s(designH)
+		if a.buf != nil {
+			a.buf.free()
+		}
+		a.buf = newBitmap(a.W, a.H)
+		if a.buf != nil {
+			g := newGfx(a.buf.dc, a.scale)
+			a.draw(g)
+			a.saveShot()
+		}
+		logf("render done")
+		return
+	}
+
+	logf("about to show window")
+	pShowWindow.Call(hwnd, swShow)
+	pUpdateWindow.Call(hwnd)
+	pSetForeground.Call(hwnd)
+	pSetTimer.Call(hwnd, 1, 40, 0)
+
+	logf("=== start v%s", version)
+
+	var m msgStruct
+	for {
+		r, _, _ := pGetMessageW.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0)
+		if int32(r) <= 0 {
+			break
+		}
+		pTranslateMessage.Call(uintptr(unsafe.Pointer(&m)))
+		pDispatchMessageW.Call(uintptr(unsafe.Pointer(&m)))
+	}
+	logf("window closed")
+}
+
+func mustCursor(id uintptr) uintptr {
+	c, _, _ := pLoadCursorW.Call(0, id)
+	return c
+}
+
+func (a *App) darkTitleBar() {
+	one := int32(1)
+	hr, _, _ := pDwmSetAttr.Call(a.hwnd, 20, uintptr(unsafe.Pointer(&one)), 4)
+	if hr != 0 {
+		pDwmSetAttr.Call(a.hwnd, 19, uintptr(unsafe.Pointer(&one)), 4)
+	}
+}
+
+func (a *App) s(v int32) int32 { return int32(float64(v)*a.scale + 0.5) }
+
+func (a *App) lx(v int32) int32 { return int32(float64(v) / a.scale) }
+func (a *App) ly(v int32) int32 { return int32(float64(v) / a.scale) }
+
+func (a *App) fitWindow() {
+	var mi monitorInfo
+	mi.Size = uint32(unsafe.Sizeof(mi))
+	hmon, _, _ := pMonitorFromWnd.Call(a.hwnd, 2) // MONITOR_DEFAULTTONEAREST
+	if r, _, _ := pGetMonitorInfoW.Call(hmon, uintptr(unsafe.Pointer(&mi))); r == 0 {
+		mi.Work = rect{0, 0, 1920, 1080}
+	}
+	wa := mi.Work
+	cw, ch := a.s(designW), a.s(designH)
+	maxW := wa.w() - a.s(60)
+	maxH := wa.h() - a.s(90)
+	if cw > maxW {
+		cw = maxW
+	}
+	if ch > maxH {
+		ch = maxH
+	}
+	if cw < a.s(980) {
+		cw = a.s(980)
+	}
+	if ch < a.s(620) {
+		ch = a.s(620)
+	}
+	var wr rect
+	wr.Right, wr.Bottom = cw, ch
+	pAdjustWindowRect.Call(uintptr(unsafe.Pointer(&wr)), wsOverlappedWindow, 0, 0)
+	w, h := wr.w(), wr.h()
+	x := wa.Left + (wa.w()-w)/2
+	y := wa.Top + (wa.h()-h)/2
+	if y < wa.Top {
+		y = wa.Top
+	}
+	pMoveWindow.Call(a.hwnd, uintptr(x), uintptr(y), uintptr(w), uintptr(h), 1)
+}
+
+func dpiOf(hwnd uintptr) uint32 {
+	if d, _, _ := pGetDpiForWindow.Call(hwnd); d >= 96 {
+		return uint32(d)
+	}
+	return 96
+}
+
+/* ---------------- 单实例 ---------------- */
+
+func singleInstance() bool {
+	name := utf16p("Local\\FrameGrab_SingleInstance_9C1")
+	h, _, err := pCreateMutexW.Call(0, 0, uintptr(unsafe.Pointer(name)))
+	if h == 0 {
+		return true
+	}
+	if errno, ok := err.(syscall.Errno); ok && errno == 183 { // ERROR_ALREADY_EXISTS
+		if w, _, _ := pFindWindowW.Call(uintptr(unsafe.Pointer(utf16p(winClass))), 0); w != 0 {
+			pShowWindow.Call(w, 9)
+			pSetForeground.Call(w)
+		}
+		return false
+	}
+	mutexHandle = h
+	return true
+}
+
+/* ---------------- 窗口过程 ---------------- */
+
+func wndProc(hwnd, msg, wParam, lParam uintptr) uintptr {
+	a := theApp
+	switch msg {
+	case wmEraseBkgnd:
+		return 1
+	case wmPaint:
+		if a != nil {
+			a.paint()
+		}
+		return 0
+	case wmSize:
+		if a != nil {
+			var r rect
+			pGetClientRect.Call(hwnd, uintptr(unsafe.Pointer(&r)))
+			a.W, a.H = r.w(), r.h()
+			pInvalidateRect.Call(hwnd, 0, 0)
+		}
+		return 0
+	case wmGetMinMaxInfo:
+		if a != nil {
+			mm := (*minMaxInfo)(unsafe.Pointer(lParam))
+			mm.PtMinTrackSize.X = a.s(980)
+			mm.PtMinTrackSize.Y = a.s(620)
+		}
+		return 0
+	case wmTimer:
+		if a != nil {
+			a.onTick()
+		}
+		return 0
+	case wmApp:
+		if a != nil {
+			a.drainAsync()
+		}
+		return 0
+	case wmMouseMove:
+		if a != nil {
+			a.onMouseMove(a.lx(mx(lParam)), a.ly(my(lParam)))
+		}
+		return 0
+	case wmLButtonDown:
+		if a != nil {
+			a.onMouseDown(a.lx(mx(lParam)), a.ly(my(lParam)))
+		}
+		return 0
+	case wmLButtonUp:
+		if a != nil {
+			a.onMouseUp(a.lx(mx(lParam)), a.ly(my(lParam)))
+		}
+		return 0
+	case wmLButtonDblClk:
+		if a != nil {
+			a.onDblClick(a.lx(mx(lParam)), a.ly(my(lParam)))
+		}
+		return 0
+	case wmMouseWheel:
+		if a != nil {
+			var pt point
+			pt.X, pt.Y = mx(lParam), my(lParam)
+			pScreenToClient.Call(hwnd, uintptr(unsafe.Pointer(&pt)))
+			delta := int32(int16(uint16(wParam>>16))) / 120
+			a.onWheel(a.lx(pt.X), a.ly(pt.Y), delta)
+		}
+		return 0
+	case wmKeyDown:
+		if a != nil {
+			a.onKey(int32(wParam))
+		}
+		return 0
+	case wmChar:
+		if a != nil {
+			a.onChar(rune(wParam))
+		}
+		return 0
+	case wmSetCursor:
+		r, _, _ := pDefWindowProcW.Call(hwnd, msg, wParam, lParam)
+		return r
+	case wmDropFiles:
+		if a != nil {
+			a.onDrop(wParam)
+		}
+		return 0
+	case wmDpiChanged:
+		if a != nil {
+			a.scale = float64(dpiOf(hwnd)) / 96.0
+			pInvalidateRect.Call(hwnd, 0, 0)
+		}
+		return 0
+	case wmDestroy:
+		pPostQuitMessage.Call(0)
+		return 0
+	case wmClose:
+		pKillTimer.Call(hwnd, 1)
+		pDestroyWindow.Call(hwnd)
+		return 0
+	}
+	r, _, _ := pDefWindowProcW.Call(hwnd, msg, wParam, lParam)
+	return r
+}
+
+func mx(l uintptr) int32 { return int32(int16(uint16(l & 0xFFFF))) }
+func my(l uintptr) int32 { return int32(int16(uint16((l >> 16) & 0xFFFF))) }
+
+/* ---------------- 日志 ---------------- */
+
+var logMu sync.Mutex
+
+func dataDir() string {
+	base := os.Getenv("LOCALAPPDATA")
+	if base == "" {
+		base = os.TempDir()
+	}
+	d := filepath.Join(base, "TinyTools", "FrameGrab")
+	_ = os.MkdirAll(d, 0o755)
+	return d
+}
+
+func logf(format string, args ...any) {
+	logMu.Lock()
+	defer logMu.Unlock()
+	d := dataDir()
+	if d == "" {
+		return
+	}
+	f, err := os.OpenFile(filepath.Join(d, "run.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	line := fmt.Sprintf("%s  %s\n", time.Now().Format("2006-01-02 15:04:05"), fmt.Sprintf(format, args...))
+	_, _ = f.WriteString(line)
+	if st, err := f.Stat(); err == nil && st.Size() > 512*1024 {
+		// 日志太大就清一次，别无限长
+		_ = os.Remove(filepath.Join(d, "run.log"))
+	}
+}
+
+/* ---------------- 异步 ---------------- */
+
+func (a *App) frameWorker() {
+	for req := range a.reqCh {
+		raw, err := ffmpeg.Frame(req.path, req.t, req.maxW, "jpg")
+		select {
+		case a.resCh <- frameRes{seq: req.seq, t: req.t, raw: raw, err: err}:
+		default:
+		}
+		pPostMessageW.Call(a.hwnd, wmApp, 0, 0)
+	}
+}
+
+func (a *App) sheetWorker() {
+	for p := range a.sheetCh {
+		bm := buildSheet(p, a.info)
+		select {
+		case a.sheetRes <- bm:
+		default:
+			if bm != nil {
+				bm.free()
+			}
+		}
+		pPostMessageW.Call(a.hwnd, wmApp, 0, 0)
+	}
+}
+
+func (a *App) drainAsync() {
+	for {
+		select {
+		case r := <-a.resCh:
+			if r.err == nil && r.seq >= a.curSeq && a.ready {
+				if bm := decodeToBitmap(r.raw); bm != nil {
+					if a.curBmp != nil {
+						a.curBmp.free()
+					}
+					a.curBmp = bm
+					a.curAt = r.t
+				}
+			}
+			continue
+		default:
+		}
+		break
+	}
+	if atomic.LoadInt32(&a.batchDone) == 1 {
+		atomic.StoreInt32(&a.batchDone, 0)
+		a.busy = ""
+	}
+	select {
+	case bm := <-a.sheetRes:
+		if a.sheet != nil {
+			a.sheet.free()
+		}
+		a.sheet = bm
+		a.sheetOK = bm != nil
+	default:
+	}
+	pInvalidateRect.Call(a.hwnd, 0, 0)
+}
+
+func (a *App) reqFrame(t float64) {
+	if !a.ready {
+		return
+	}
+	a.wantT = t
+	if a.pending {
+		return
+	}
+	a.pending = true
+}
+
+func (a *App) onTick() {
+	if a.ready && a.wantT != a.curAt {
+		a.curSeq++
+		req := frameReq{seq: a.curSeq, t: a.wantT, path: a.path, maxW: 1280, format: "jpg"}
+		a.pending = false
+		select {
+		case a.reqCh <- req:
+		default:
+		}
+	}
+	if a.shotPath != "" && !a.shotDone && !a.shotAt.IsZero() && time.Now().After(a.shotAt) {
+		a.shotDone = true
+		a.saveShot()
+	}
+	if a.toast != "" && time.Since(a.toastAt) > 2400*time.Millisecond {
+		a.toast = ""
+		pInvalidateRect.Call(a.hwnd, 0, 0)
+	}
+	if atomic.LoadInt32(&a.queueStop) == 1 {
+		// 取消请求由队列自身检查
+	}
+}
