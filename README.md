@@ -107,9 +107,14 @@ powershell -ExecutionPolicy Bypass -File tools\fetch-ffmpeg.ps1   # Windows
 再编译：
 
 ```bash
+goversioninfo -64 -o rsrc_windows_amd64.syso -icon build/icon.ico -manifest build/app.manifest build/versioninfo.json
+
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
-  go build -trimpath -ldflags "-H=windowsgui -X main.version=1.6.0" -o FrameGrab.exe .
+  go build -trimpath -ldflags "-H=windowsgui -X main.version=$(cat VERSION)" -o FrameGrab.exe .
 ```
+
+Windows 上直接双击 `build.bat` 也行，版本号从 `VERSION` 读，上面两步它都做了。
+`rsrc_windows_amd64.syso` 要留在根目录——Go 只自动链接包目录下的 `.syso`。
 
 **不要加 `-s -w`**。剥符号表的 Go 程序内含大段嵌入资源，很容易被国产杀软按「代码混淆器 / 加壳」判掉，火绒实测会直接删除文件。
 
