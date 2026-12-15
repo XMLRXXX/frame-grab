@@ -295,9 +295,11 @@ func imageToBitmap(img image.Image) *bitmap {
 			r, g, bl, a := img.At(x, y).RGBA()
 			if a < 0x8000 {
 				// 透明处填成界面底色，避免出现黑块
-				buf[i] = 0x00101519
+				buf[i] = 0x00191510
 			} else {
-				buf[i] = uint32(bl>>8)<<16 | uint32(g>>8)<<8 | uint32(r >> 8)
+				// DIB 内存第一字节是 Blue，这里按小端拼成 R<<16|G<<8|B。
+				// 顺序写反的话红蓝会互换：暖色画面看着发蓝发青，青色天空变橙。
+				buf[i] = uint32(r>>8)<<16 | uint32(g>>8)<<8 | uint32(bl>>8)
 			}
 			i++
 		}

@@ -181,9 +181,14 @@ func (a *App) drawVideoCard(g *gfx, L *layout) {
 	tb := rect{v.Left, v.Top, v.Right, v.Top + 44}
 	g.fill(tb.Left+1, tb.Top+1, tb.w()-2, tb.h()-1, colSurface2)
 	g.text("⟳", tb.Left+18, tb.Top, 18, 44, 14, 700, colAccent, 0)
-	g.text(a.name, tb.Left+40, tb.Top, tb.w()-320, 44, 13, 700, 0x00f5e7db, 0)
+	g.text(a.name, tb.Left+40, tb.Top, tb.w()-420, 44, 13, 700, 0x00f5e7db, 0)
+	// 换一个视频：载入之后还能原地换片，不用关窗口重开
+	rp := rect{tb.Right - 18 - 84, tb.Top + 9, tb.Right - 18, tb.Top + 9 + 26}
+	a.addHit("repick", rp, 1)
+	g.roundRect(rp.Left, rp.Top, rp.w(), rp.h(), smallRad, colBtnBg, colLine, 1)
+	g.text("换一个", rp.Left, rp.Top, rp.w(), rp.h(), 12, 600, colAccent, 1)
 	meta := fmt.Sprintf("%d×%d · %.1f fps · %s", a.info.Width, a.info.Height, a.info.FPS, fmtTime(a.info.Duration))
-	g.text(meta, tb.Right-300, tb.Top, 282, 44, 12, 500, colMuted, 2)
+	g.text(meta, rp.Left-14-282, tb.Top, 282, 44, 12, 500, colMuted, 2)
 
 	// 舞台
 	stageH := v.h() - 44 - timelineH - ctrlH

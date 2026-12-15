@@ -205,6 +205,8 @@ func (a *App) click(id string) {
 	switch {
 	case id == "pick":
 		a.pickVideo(false)
+	case id == "repick":
+		a.pickVideo(false)
 	case id == "dropzone":
 		a.pickVideo(false)
 	case strings.HasPrefix(id, "nav:"):
