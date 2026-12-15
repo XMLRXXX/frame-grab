@@ -2,7 +2,7 @@
 
 把视频拆成一帧一帧的图片，不糊、不带进度条、不用手动暂停。一次能排一批视频，跑完各自打一个 ZIP。
 
-Windows 单文件 exe，约 90MB（里面塞了一份 ffmpeg，见下面「内置 ffmpeg」）。双击就能用，不装运行库、不装浏览器内核。
+Windows 单文件 exe，约 92MB（里面塞了一份 ffmpeg，见下面「内置 ffmpeg」）。双击就能用，不装运行库、不装浏览器内核。
 
 [![release](https://img.shields.io/github/v/release/XMLRXXX/frame-grab?label=release)](https://github.com/XMLRXXX/frame-grab/releases/latest)
 [![downloads](https://img.shields.io/github/downloads/XMLRXXX/frame-grab/total?label=downloads)](https://github.com/XMLRXXX/frame-grab/releases)
@@ -132,7 +132,7 @@ web/                  WebView2 时代的旧前端，1.7.0 起不再编译进 exe
 
 - 它只被用来做三件事：`ffmpeg -i 文件` 读时长和编码；`ffmpeg -ss 秒 -i 文件 -frames:v 1` 取一帧；一次拼出时间轴上的缩略图带。
 - 想换成自己的 ffmpeg：把同名的 exe 丢进 `internal/ffmpeg/bin/` 再编译即可，参数是标准 ffmpeg 语法。
-- 体积代价：exe 约 90MB。介意可以删掉那个 exe 重新编译，程序会提示「安装包不完整」。
+- 体积代价：exe 约 92MB。介意可以删掉那个 exe 重新编译，程序会提示「安装包不完整」。
 
 ## 已知限制
 
