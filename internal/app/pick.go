@@ -3,7 +3,9 @@
 package app
 
 import (
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"unsafe"
@@ -17,7 +19,18 @@ const (
 	ofnNoChange   = 0x00000008
 	bifReturnOnly = 0x00000001
 	bifNewDialog  = 0x00000010
+
+	bffmInitialized  = 1
+	bffmSetSelection = 0x0467 // WM_USER + 103：BFFM_SETSELECTIONW
 )
+
+// browseCallback 在文件夹对话框刚建好时把初始目录选中（wParam=TRUE 表示传的是路径字符串）
+var browseCallback = syscall.NewCallback(func(hwnd, umsg, lp, data uintptr) uintptr {
+	if umsg == bffmInitialized && data != 0 {
+		pSendMessageW.Call(hwnd, bffmSetSelection, 1, data)
+	}
+	return 0
+})
 
 // pickVideo 弹选择文件框。multi=true 时支持多选并加入队列。
 func (a *App) pickVideo(multi bool) {
@@ -99,8 +112,8 @@ func utf16Slice(s []uint16) []rune {
 	return r
 }
 
-// pickFolder 选一个文件夹
-func (a *App) pickFolder(title string) string {
+// pickFolder 选一个文件夹。initDir 非空且存在时，对话框直接定位到那个目录。
+func (a *App) pickFolder(title string, initDir string) string {
 	buf := make([]uint16, 512)
 	bi := browseInfo{
 		Owner:       a.hwnd,
@@ -108,7 +121,16 @@ func (a *App) pickFolder(title string) string {
 		Title:       utf16p(title),
 		Flags:       bifReturnOnly | bifNewDialog,
 	}
+	var keep *uint16
+	if initDir != "" {
+		if fi, err := os.Stat(initDir); err == nil && fi.IsDir() {
+			keep = utf16p(initDir)
+			bi.Callback = browseCallback
+			bi.Param = uintptr(unsafe.Pointer(keep))
+		}
+	}
 	pidl, lastErr, _ := pSHBrowseFolder.Call(uintptr(unsafe.Pointer(&bi)))
+	runtime.KeepAlive(keep)
 	if pidl == 0 {
 		logf("pickFolder: SHBrowseForFolder returned 0, lastErr=%d", lastErr)
 		return ""

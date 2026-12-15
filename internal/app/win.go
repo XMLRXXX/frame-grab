@@ -154,11 +154,16 @@ const (
 	wmDpiChanged    = 0x02E0
 	wmApp           = 0x8000
 
-	mbOK       = 0x00000000
-	mbYesNo    = 0x00000004
-	mbIconInfo = 0x00000040
-	mbIconWarn = 0x00000030
-	idYes      = 6
+	mbOK          = 0x00000000
+	mbYesNo       = 0x00000004
+	mbYesNoCancel = 0x00000003
+	mbIconInfo    = 0x00000040
+	mbIconWarn    = 0x00000030
+	mbIconQuest   = 0x00000020
+	mbDefButton2  = 0x00000100
+	idCancel      = 2
+	idYes         = 6
+	idNo          = 7
 
 	vkLeft  = 0x25
 	vkRight = 0x27
@@ -326,6 +331,14 @@ func askYesNo(title, text string) bool {
 	r, _, _ := pMessageBoxW.Call(0, uintptr(unsafe.Pointer(utf16p(text))),
 		uintptr(unsafe.Pointer(utf16p(title))), mbYesNo|mbIconWarn)
 	return int(r) == idYes
+}
+
+// askYesNoCancel 挂在窗口上的三选一询问：返回 idYes / idNo / idCancel。
+// 默认按钮放在第二个（「否」），误按回车不会直接覆盖文件。
+func (a *App) askYesNoCancel(title, text string) int {
+	r, _, _ := pMessageBoxW.Call(a.hwnd, uintptr(unsafe.Pointer(utf16p(text))),
+		uintptr(unsafe.Pointer(utf16p(title))), mbYesNoCancel|mbIconQuest|mbDefButton2)
+	return int(r)
 }
 
 func openPath(p string) {

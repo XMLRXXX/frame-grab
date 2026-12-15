@@ -201,7 +201,7 @@ func (a *App) cancelBatch() {
 /* ---------------- 导出 ---------------- */
 
 func (a *App) saveOne(f *Frame) {
-	dir := a.pickFolder("选择保存这一帧的文件夹")
+	dir := a.pickFolder("选择保存这一帧的文件夹", "")
 	if dir == "" {
 		return
 	}
@@ -228,7 +228,7 @@ func (a *App) exportZip() {
 		a.showToast("先勾选要导出的帧")
 		return
 	}
-	dir := a.pickFolder(fmt.Sprintf("选择保存 ZIP 的文件夹（%d 张）", len(sel)))
+	dir := a.pickFolder(fmt.Sprintf("选择保存 ZIP 的文件夹（%d 张）", len(sel)), "")
 	if dir == "" {
 		return
 	}
@@ -311,7 +311,7 @@ func (a *App) runQueue() {
 	val := a.modeValue()
 	times := a.timeText
 
-	dir := a.pickFolder("选择队列结果存放的文件夹")
+	dir := a.pickFolder("选择队列结果存放的文件夹", "")
 	if dir == "" {
 		a.queueRun = false
 		return
@@ -452,8 +452,13 @@ func (a *App) ensureKeyframes() {
 
 /* ---------------- 直接导出到文件夹 ---------------- */
 
-// exportFolder 把勾选的帧按"前缀_序号"直接写进用户选的文件夹
+// exportFolder 把勾选的帧按"前缀_序号"写进用户选的文件夹。
+// 先把文件夹选好（系统对话框，带「确定 / 取消」），默认落在视频同目录的 前缀_frames；
+// 如果里面有同名文件，再问一次是覆盖还是跳过。
 func (a *App) exportFolder() {
+	if a.picking {
+		return
+	}
 	a.mu.Lock()
 	var sel []*Frame
 	for _, f := range a.frames {
@@ -462,29 +467,72 @@ func (a *App) exportFolder() {
 		}
 	}
 	prefix := fileBase(a.name)
+	videoDir := filepath.Dir(a.path)
 	a.mu.Unlock()
 	if len(sel) == 0 {
 		a.showToast("先勾选要导出的帧")
 		return
 	}
-	dir := filepath.Join(filepath.Dir(a.path), prefix+"_frames")
+
+	defDir := filepath.Join(videoDir, prefix+"_frames")
+	initDir := videoDir
+	if fi, err := os.Stat(defDir); err == nil && fi.IsDir() {
+		initDir = defDir
+	}
+	a.picking = true
+	dir := a.pickFolder(fmt.Sprintf("选择导出到的文件夹（共 %d 张）", len(sel)), initDir)
+	a.picking = false
+	if dir == "" {
+		a.showToast("已取消导出")
+		return
+	}
+	logf("exportFolder: dir=%s n=%d", dir, len(sel))
+
+	width := 4
+	if len(sel) >= 10000 {
+		width = 5
+	}
+	names := make([]string, len(sel))
+	exist, first := 0, ""
+	for i, f := range sel {
+		names[i] = fmt.Sprintf("%s_%0*d.%s", prefix, width, i+1, f.Ext)
+		if _, err := os.Stat(filepath.Join(dir, names[i])); err == nil {
+			exist++
+			if first == "" {
+				first = names[i]
+			}
+		}
+	}
+	overwrite := false
+	if exist > 0 {
+		more := fmt.Sprintf("（%s）", first)
+		if exist > 1 {
+			more = fmt.Sprintf("（%s 等）", first)
+		}
+		r := a.askYesNoCancel("已有同名文件", fmt.Sprintf(
+			"目标文件夹里已有 %d 个同名文件%s。\n\n「是」覆盖这些文件\n「否」跳过同名，只写新文件\n「取消」不导出",
+			exist, more))
+		if r == idCancel {
+			a.showToast("已取消导出")
+			return
+		}
+		overwrite = r == idYes
+	}
+
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		dir = filepath.Join(os.TempDir(), prefix+"_frames")
-		_ = os.MkdirAll(dir, 0o755)
+		a.showToast("导出失败：" + err.Error())
+		return
 	}
 	a.showToast(fmt.Sprintf("正在写入 %d 张到 %s…", len(sel), filepath.Base(dir)))
 	go func() {
-		width := 4
-		if len(sel) >= 10000 {
-			width = 5
-		}
 		okN, skip, fail := 0, 0, 0
 		for i, f := range sel {
-			name := fmt.Sprintf("%s_%0*d.%s", prefix, width, i+1, f.Ext)
-			dst := filepath.Join(dir, name)
-			if _, err := os.Stat(dst); err == nil {
-				skip++
-				continue
+			dst := filepath.Join(dir, names[i])
+			if !overwrite {
+				if _, err := os.Stat(dst); err == nil {
+					skip++
+					continue
+				}
 			}
 			if err := os.WriteFile(dst, f.Raw, 0o644); err != nil {
 				fail++
@@ -492,14 +540,17 @@ func (a *App) exportFolder() {
 			}
 			okN++
 		}
-		msg := fmt.Sprintf("已写入 %d 张到文件夹", okN)
+		msg := fmt.Sprintf("已写入 %d 张到 %s", okN, filepath.Base(dir))
 		if skip > 0 {
-			msg += fmt.Sprintf("，%d 张同名已存在跳过", skip)
+			msg += fmt.Sprintf("，跳过 %d 张同名", skip)
 		}
 		if fail > 0 {
 			msg += fmt.Sprintf("，%d 张失败", fail)
 		}
 		a.uiToast(msg)
-		revealPath(dir)
+		// 真的写进去了才弹资源管理器；整批都跳过时只留一句提示，免得连点几下开出一排窗口
+		if okN > 0 {
+			revealPath(dir)
+		}
 	}()
 }
