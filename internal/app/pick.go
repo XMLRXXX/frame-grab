@@ -108,10 +108,12 @@ func (a *App) pickFolder(title string) string {
 		Title:       utf16p(title),
 		Flags:       bifReturnOnly | bifNewDialog,
 	}
-	pidl, _, _ := pSHBrowseFolder.Call(uintptr(unsafe.Pointer(&bi)))
+	pidl, lastErr, _ := pSHBrowseFolder.Call(uintptr(unsafe.Pointer(&bi)))
 	if pidl == 0 {
+		logf("pickFolder: SHBrowseForFolder returned 0, lastErr=%d", lastErr)
 		return ""
 	}
+	logf("pickFolder: got pidl ok")
 	var pathBuf [1024]uint16
 	ok, _, _ := pSHGetPathFromID.Call(pidl, uintptr(unsafe.Pointer(&pathBuf[0])))
 	if ok == 0 {

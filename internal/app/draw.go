@@ -182,11 +182,18 @@ func (a *App) drawVideoCard(g *gfx, L *layout) {
 	g.fill(tb.Left+1, tb.Top+1, tb.w()-2, tb.h()-1, colSurface2)
 	g.text("⟳", tb.Left+18, tb.Top, 18, 44, 14, 700, colAccent, 0)
 	g.text(a.name, tb.Left+40, tb.Top, tb.w()-420, 44, 13, 700, 0x00f5e7db, 0)
-	// 换一个视频：载入之后还能原地换片，不用关窗口重开
-	rp := rect{tb.Right - 18 - 84, tb.Top + 9, tb.Right - 18, tb.Top + 9 + 26}
+	// 更换文件：载入之后还能原地换片，不用关窗口重开
+	rp := rect{tb.Right - 18 - 108, tb.Top + 8, tb.Right - 18, tb.Top + 8 + 28}
 	a.addHit("repick", rp, 1)
-	g.roundRect(rp.Left, rp.Top, rp.w(), rp.h(), smallRad, colBtnBg, colLine, 1)
-	g.text("换一个", rp.Left, rp.Top, rp.w(), rp.h(), 12, 600, colAccent, 1)
+	rpbg := uint32(0x002f2118)
+	rpbd := uint32(0x004a3324)
+	if a.hover == "repick" {
+		rpbg = uint32(0x003a2a1e)
+		rpbd = uint32(colAccent)
+	}
+	g.roundRect(rp.Left, rp.Top, rp.w(), rp.h(), 8, rpbg, rpbd, 1)
+	g.text("⇄", rp.Left+12, rp.Top, 18, rp.h(), 13, 700, colAccent, 0)
+	g.text("更换文件", rp.Left+32, rp.Top, rp.w()-38, rp.h(), 12, 700, colAccent, 0)
 	meta := fmt.Sprintf("%d×%d · %.1f fps · %s", a.info.Width, a.info.Height, a.info.FPS, fmtTime(a.info.Duration))
 	g.text(meta, rp.Left-14-282, tb.Top, 282, 44, 12, 500, colMuted, 2)
 

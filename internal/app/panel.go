@@ -6,13 +6,14 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync/atomic"
 )
 
 // drawPanel 右栏：取帧参数 + 输出设置
 func (a *App) drawPanel(g *gfx, L *layout) {
 	p := L.right
 	// 高度按内容收，最多到底
-	ph := int32(672)
+	ph := int32(756)
 	if p.Top+ph > L.lh-10 {
 		ph = L.lh - 10 - p.Top
 	}
@@ -36,20 +37,17 @@ func (a *App) drawPanel(g *gfx, L *layout) {
 		{"frame", "每 N 帧"},
 		{"time", "指定时间"},
 		{"uniform", "均匀间隔"},
+		{"key", "关键帧"},
 	}
 	var cx int32 = x0
-	for i, m := range modes {
+	for _, m := range modes {
 		cw := g.textW(m.label, 12, 500) + 28
-		if cx+cw > x0+w {
+		if cx > x0 && cx+cw > x0+w {
 			cx = x0
 			y += 34
 		}
 		a.chip(g, "mode:"+m.id, m.label, cx, y, cw, a.mode == m.id)
 		cx += cw + 7
-		if i == 2 {
-			cx = x0
-			y += 34
-		}
 	}
 	y += 34 + 4
 
@@ -71,35 +69,45 @@ func (a *App) drawPanel(g *gfx, L *layout) {
 		y += 34 + 4
 	}
 
-	// 输入框
-	switch a.mode {
-	case "sec":
-		a.panelLabel(g, "帧间隔秒数", x0, y, w)
-	case "frame":
-		a.panelLabel(g, "帧间隔数", x0, y, w)
-	case "time":
-		a.panelLabel(g, "时间点（逗号分隔，单位秒）", x0, y, w)
-	case "uniform":
-		a.panelLabel(g, "均分张数", x0, y, w)
+	// 输入框 / 关键帧状态
+	if a.mode == "key" {
+		a.keyBox(g, x0, y, w)
+		y += 46 + 12
+	} else {
+		// 输入框
+		switch a.mode {
+		case "sec":
+			a.panelLabel(g, "帧间隔秒数", x0, y, w)
+		case "frame":
+			a.panelLabel(g, "帧间隔数", x0, y, w)
+		case "time":
+			a.panelLabel(g, "时间点（逗号分隔，单位秒）", x0, y, w)
+		case "uniform":
+			a.panelLabel(g, "均分张数", x0, y, w)
+		}
+		y += 20
+		val := a.inputText()
+		in := rect{x0, y, x0 + w, y + inputH}
+		a.addHit("input", in, 2)
+		bord := uint32(colLine)
+		if a.focus == "input" {
+			bord = uint32(colAccent)
+		}
+		g.roundRect(in.Left, in.Top, in.w(), in.h(), smallRad, colCard, bord, 1)
+		txt := val
+		if a.focus == "input" && int64(nowMs()/500)%2 == 0 {
+			txt += "|"
+		}
+		g.text(txt, in.Left+11, in.Top, in.w()-22, in.h(), 13, 500, colText, 0)
+		if val == "" {
+			g.text(a.inputPlaceholder(), in.Left+11, in.Top, in.w()-22, in.h(), 13, 500, 0x00544a3f, 0)
+		}
+		y += inputH + 12
 	}
-	y += 20
-	val := a.inputText()
-	in := rect{x0, y, x0 + w, y + inputH}
-	a.addHit("input", in, 2)
-	bord := uint32(colLine)
-	if a.focus == "input" {
-		bord = uint32(colAccent)
-	}
-	g.roundRect(in.Left, in.Top, in.w(), in.h(), smallRad, colCard, bord, 1)
-	txt := val
-	if a.focus == "input" && int64(nowMs()/500)%2 == 0 {
-		txt += "|"
-	}
-	g.text(txt, in.Left+11, in.Top, in.w()-22, in.h(), 13, 500, colText, 0)
-	if val == "" {
-		g.text(a.inputPlaceholder(), in.Left+11, in.Top, in.w()-22, in.h(), 13, 500, 0x00544a3f, 0)
-	}
-	y += inputH + 12
+
+	// 时间区间
+	a.rangeBlock(g, x0, y, w)
+	y += 78
 
 	// 预计
 	if a.ready {
@@ -189,6 +197,12 @@ func (a *App) drawPanel(g *gfx, L *layout) {
 		pxx += fw + 7
 	}
 	y += 34
+
+	// 导出目录提示：直接落到视频同目录下的 xxx_frames
+	if a.ready {
+		tip := fmt.Sprintf("导出到 %s_frames\\", fileBase(a.name))
+		g.text(tip, x0, y-4, w, 18, 11, 500, 0x00544a3f, 0)
+	}
 
 	// 底部状态
 	if y+40 < p.Top+ph {
@@ -331,7 +345,123 @@ func (a *App) currentPlan() []float64 {
 	if fps <= 0 {
 		fps = a.fpsValue()
 	}
-	return planFor(a.mode, a.modeValue(), a.timeText, dur, fps)
+	var pts []float64
+	if a.mode == "key" {
+		a.mu.Lock()
+		pts = append(pts, a.keyPts...)
+		a.mu.Unlock()
+	} else {
+		pts = planFor(a.mode, a.modeValue(), a.timeText, dur, fps)
+	}
+	if a.rangeOn() {
+		kept := pts[:0]
+		for _, t := range pts {
+			if a.inRange(t) {
+				kept = append(kept, t)
+			}
+		}
+		pts = kept
+	}
+	return pts
+}
+
+// inRange 判断时间点是否落在用户设定的区间里
+func (a *App) inRange(t float64) bool {
+	if a.rangeIn <= 0 && a.rangeOut <= 0 {
+		return true
+	}
+	if t < a.rangeIn-0.0005 {
+		return false
+	}
+	if a.rangeOut > a.rangeIn && t > a.rangeOut+0.0005 {
+		return false
+	}
+	return true
+}
+
+// rangeOn 区间是否生效
+func (a *App) rangeOn() bool {
+	return a.rangeIn > 0 || a.rangeOut > 0
 }
 
 func (a *App) batchRunning() bool { return a.busy == "batch" }
+// keyBox 关键帧模式的扫描状态卡
+func (a *App) keyBox(g *gfx, x, y, w int32) {
+	st := rect{x, y, x + w, y + 46}
+	g.roundRect(st.Left, st.Top, st.w(), st.h(), 8, colSurface2, colLine, 1)
+
+	a.mu.Lock()
+	nk := len(a.keyPts)
+	kerr := a.keyErr
+	a.mu.Unlock()
+	busy := atomic.LoadInt32(&a.keyBusy) == 1
+
+	line1, line2 := "", ""
+	var c1 uint32 = colText
+	switch {
+	case !a.ready:
+		line1, line2 = "先选一个视频", "选完点这里开始扫关键帧"
+	case busy:
+		line1, line2 = "正在扫关键帧…", "只解 I 帧，比全片解码快很多"
+		c1 = colAccent
+	case kerr != "":
+		line1, line2 = "扫不出关键帧", "这个文件可能没有索引，换全片解码试试"
+	case nk > 0:
+		line1 = fmt.Sprintf("关键帧 %d 个", nk)
+		gap := 0.0
+		if nk > 0 && a.info.Duration > 0 {
+			gap = a.info.Duration / float64(nk)
+		}
+		line2 = fmt.Sprintf("平均间隔 %.2f 秒 · 只抽 I 帧", gap)
+	default:
+		line1, line2 = "还没扫描", "点一下这个模式就开始扫"
+	}
+	g.text(line1, st.Left+12, st.Top+6, st.w()-24, 18, 13, 700, c1, 0)
+	g.text(line2, st.Left+12, st.Top+25, st.w()-24, 16, 11, 500, colMuted, 0)
+}
+
+// rangeBlock 时间区间：IN / OUT 取当前画面时间
+func (a *App) rangeBlock(g *gfx, x, y, w int32) {
+	a.panelLabel(g, "时间区间", x, y, w-52)
+	if a.rangeOn() {
+		lw := g.textW("清空", 11, 500)
+		rx := x + w - lw - 4
+		a.addHit("range:clear", rect{rx - 6, y - 4, x + w, y + 18}, 1)
+		g.text("清空", rx, y, lw+8, 18, 11, 500, colMuted, 0)
+	}
+	y += 20
+	bw := (w - 8) / 2
+	a.rangeBtn(g, "range:in", "IN", a.rangeIn, x, y, bw)
+	a.rangeBtn(g, "range:out", "OUT", a.rangeOut, x+bw+8, y, w-bw-8)
+	y += 32
+
+	hint := "点 IN / OUT 取当前画面时间"
+	hintC := uint32(colMuted)
+	if a.rangeOn() {
+		if a.rangeOut > a.rangeIn {
+			hint = fmt.Sprintf("只在 %.2fs – %.2fs 之间抽", a.rangeIn, a.rangeOut)
+		} else {
+			hint = fmt.Sprintf("从 %.2fs 抽到结尾", a.rangeIn)
+		}
+		hintC = colAccent
+	}
+	g.text(hint, x, y+2, w, 16, 11, 500, hintC, 0)
+}
+
+func (a *App) rangeBtn(g *gfx, id, tag string, v float64, x, y, w int32) {
+	on := v > 0
+	bord := uint32(colLine)
+	if on {
+		bord = uint32(colAccent)
+	}
+	r := rect{x, y, x + w, y + 30}
+	a.addHit(id, r, 1)
+	g.roundRect(r.Left, r.Top, r.w(), r.h(), 8, colSurface2, bord, 1)
+	lw := g.textW(tag, 11, 700)
+	g.text(tag, r.Left+9, r.Top, lw+4, r.h(), 11, 700, colMuted, 0)
+	val := "--:--.---"
+	if on {
+		val = fmtTime(v)
+	}
+	g.text(val, r.Left+9+lw+6, r.Top, r.w()-18-lw-6, r.h(), 12, 600, colText, 0)
+}

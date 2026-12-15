@@ -3,6 +3,7 @@
 package app
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -37,9 +38,11 @@ func (a *App) onMouseMove(x, y int32) {
 func (a *App) onMouseDown(x, y int32) {
 	h := a.hitAt(x, y)
 	if h == nil {
+		logf("click miss %d,%d", x, y)
 		a.focus = ""
 		return
 	}
+	logf("click %s at %d,%d", h.ID, x, y)
 	if h.ID == "timeline" {
 		a.drag = "timeline"
 		pSetCapture.Call(a.hwnd)
@@ -177,6 +180,20 @@ func (a *App) onKey(vk int32) {
 		a.seek(a.info.Duration - step)
 	case vkC:
 		a.captureFrame()
+	case 0x49: // I 键：区间起点取当前画面
+		a.rangeIn = a.curAt
+		if a.rangeOut > 0 && a.rangeOut <= a.rangeIn {
+			a.rangeOut = 0
+		}
+		a.showToast(fmt.Sprintf("起点 IN = %s", fmtTime(a.rangeIn)))
+		pInvalidateRect.Call(a.hwnd, 0, 0)
+	case 0x4F: // O 键：区间终点取当前画面
+		a.rangeOut = a.curAt
+		if a.rangeOut <= a.rangeIn {
+			a.rangeIn = 0
+		}
+		a.showToast(fmt.Sprintf("终点 OUT = %s", fmtTime(a.rangeOut)))
+		pInvalidateRect.Call(a.hwnd, 0, 0)
 	case vkDel:
 		if len(a.frames) > 0 {
 			a.deleteSelected()
@@ -220,6 +237,32 @@ func (a *App) click(id string) {
 	case strings.HasPrefix(id, "mode:"):
 		a.mode = id[5:]
 		a.focus = ""
+		if a.mode == "key" {
+			a.ensureKeyframes()
+		}
+		pInvalidateRect.Call(a.hwnd, 0, 0)
+	case id == "range:in":
+		if a.ready {
+			a.rangeIn = a.curAt
+			if a.rangeOut > 0 && a.rangeOut <= a.rangeIn {
+				a.rangeOut = 0
+			}
+			a.showToast(fmt.Sprintf("起点 IN = %s", fmtTime(a.curAt)))
+		}
+		pInvalidateRect.Call(a.hwnd, 0, 0)
+	case id == "range:out":
+		if a.ready {
+			a.rangeOut = a.curAt
+			if a.rangeOut <= a.rangeIn {
+				a.rangeIn = 0
+			}
+			a.showToast(fmt.Sprintf("终点 OUT = %s", fmtTime(a.curAt)))
+		}
+		pInvalidateRect.Call(a.hwnd, 0, 0)
+	case id == "range:clear":
+		a.rangeIn = 0
+		a.rangeOut = 0
+		a.showToast("区间已清空，回到全片")
 		pInvalidateRect.Call(a.hwnd, 0, 0)
 	case strings.HasPrefix(id, "quick:"):
 		a.modeVal = id[6:]
@@ -275,6 +318,8 @@ func (a *App) click(id string) {
 		}
 	case id == "zip":
 		a.exportZip()
+	case id == "folder":
+		a.exportFolder()
 	case id == "qadd":
 		a.pickVideo(true)
 	case id == "qclear":

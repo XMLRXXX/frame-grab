@@ -54,6 +54,11 @@ func (a *App) openVideo(path string) {
 	a.info = info
 	a.ready = true
 	a.curAt = 0
+	a.rangeIn = 0
+	a.rangeOut = 0
+	a.keyPts = nil
+	a.keyFor = ""
+	a.keyErr = ""
 	a.wantT = 0
 	a.frames = nil
 	a.queue = nil
@@ -120,6 +125,13 @@ func (a *App) uiToast(s string) {
 /* ---------------- 批量 ---------------- */
 
 func (a *App) startBatch() {
+	if a.mode == "key" && a.path != a.keyFor {
+		a.ensureKeyframes()
+		if atomic.LoadInt32(&a.keyBusy) == 1 {
+			a.showToast("关键帧还在扫，扫完再点")
+			return
+		}
+	}
 	plan := a.currentPlan()
 	if len(plan) == 0 {
 		a.showToast("这个参数算不出任何帧，检查一下间隔")
@@ -394,4 +406,91 @@ func (a *App) showAbout() {
 		"  C             截取当前帧\n\n" +
 		"缓存目录：" + dataDir()
 	messageBox("关于 FrameGrab", msg)
+}
+
+/* ---------------- 关键帧 ---------------- */
+
+// ensureKeyframes 懒加载当前视频的 I 帧时间表，只在切到关键帧模式时跑一次
+func (a *App) ensureKeyframes() {
+	if !a.ready || a.path == a.keyFor || a.path == "" {
+		return
+	}
+	if atomic.LoadInt32(&a.keyBusy) == 1 {
+		return
+	}
+	atomic.StoreInt32(&a.keyBusy, 1)
+	a.mu.Lock()
+	a.keyErr = ""
+	a.mu.Unlock()
+
+	path, start := a.path, a.info.Start
+	pInvalidateRect.Call(a.hwnd, 0, 0)
+	go func() {
+		ts, err := ffmpeg.Keyframes(path, start)
+		a.mu.Lock()
+		if err != nil {
+			a.keyErr = err.Error()
+		} else {
+			a.keyPts = ts
+			a.keyFor = path
+		}
+		a.mu.Unlock()
+		atomic.StoreInt32(&a.keyBusy, 0)
+		pPostMessageW.Call(a.hwnd, wmApp, 0, 0)
+		pInvalidateRect.Call(a.hwnd, 0, 0)
+	}()
+}
+
+/* ---------------- 直接导出到文件夹 ---------------- */
+
+// exportFolder 把勾选的帧按"前缀_序号"直接写进用户选的文件夹
+func (a *App) exportFolder() {
+	a.mu.Lock()
+	var sel []*Frame
+	for _, f := range a.frames {
+		if f.Sel {
+			sel = append(sel, f)
+		}
+	}
+	prefix := fileBase(a.name)
+	a.mu.Unlock()
+	if len(sel) == 0 {
+		a.showToast("先勾选要导出的帧")
+		return
+	}
+	dir := filepath.Join(filepath.Dir(a.path), prefix+"_frames")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		dir = filepath.Join(os.TempDir(), prefix+"_frames")
+		_ = os.MkdirAll(dir, 0o755)
+	}
+	a.showToast(fmt.Sprintf("正在写入 %d 张到 %s…", len(sel), filepath.Base(dir)))
+	go func() {
+		width := 4
+		if len(sel) >= 10000 {
+			width = 5
+		}
+		okN, skip, fail := 0, 0, 0
+		for i, f := range sel {
+			name := fmt.Sprintf("%s_%0*d.%s", prefix, width, i+1, f.Ext)
+			dst := filepath.Join(dir, name)
+			if _, err := os.Stat(dst); err == nil {
+				skip++
+				continue
+			}
+			if err := os.WriteFile(dst, f.Raw, 0o644); err != nil {
+				fail++
+				continue
+			}
+			okN++
+		}
+		msg := fmt.Sprintf("已写入 %d 张到文件夹", okN)
+		if skip > 0 {
+			msg += fmt.Sprintf("，%d 张同名已存在跳过", skip)
+		}
+		if fail > 0 {
+			msg += fmt.Sprintf("，%d 张失败", fail)
+		}
+		a.uiToast(msg)
+		revealPath(dir)
+	}()
 }

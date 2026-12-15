@@ -89,6 +89,16 @@ type App struct {
 	sizeSel  int // 0 原始 1 1920 2 1280
 	fpsSel   int // 0=30 1=60 2=24 3=25
 
+	// 时间区间（都为零表示全片）
+	rangeIn  float64
+	rangeOut float64
+
+	// 关键帧（I 帧）时间表
+	keyPts  []float64
+	keyFor  string
+	keyBusy int32
+	keyErr  string
+
 	// 结果
 	frames []*Frame
 	snap   []*Frame

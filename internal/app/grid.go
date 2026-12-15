@@ -59,7 +59,7 @@ func (a *App) drawResults(g *gfx, L *layout) {
 		}
 	} else {
 		acts = []struct{ id, label string }{
-			{"selall", "全选"}, {"selnone", "取消全选"}, {"clearall", "清空全部"}, {"zip", "下载选中的帧 (ZIP)"},
+			{"selall", "全选"}, {"selnone", "取消全选"}, {"clearall", "清空全部"}, {"folder", "导出到文件夹"}, {"zip", "下载选中 (ZIP)"},
 		}
 	}
 	// 从右往左排
@@ -72,7 +72,7 @@ func (a *App) drawResults(g *gfx, L *layout) {
 		bx -= widths[i]
 		rr := rect{bx, by, bx + widths[i], by + bh}
 		a.addHit(acts[i].id, rr, 1)
-		primary := acts[i].id == "zip" || acts[i].id == "qrun"
+		primary := acts[i].id == "folder" || acts[i].id == "qrun"
 		danger := acts[i].id == "clearall"
 		bg := uint32(colBtnBg)
 		bord := uint32(colLine)

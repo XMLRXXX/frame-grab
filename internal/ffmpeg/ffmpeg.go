@@ -90,6 +90,7 @@ type Info struct {
 	FPS      float64
 	Codec    string
 	Rotate   int
+	Start    float64 // 容器起始时间，mp4 常见 0，部分封装非 0，抽帧时间要扣掉
 }
 
 var (
@@ -98,6 +99,8 @@ var (
 	reSize   = regexp.MustCompile(`,\s*(\d{2,5})x(\d{2,5})[,\s\[]`)
 	reFPS    = regexp.MustCompile(`([\d.]+)\s*fps`)
 	reRotate = regexp.MustCompile(`rotate\s*:\s*(-?\d+)`)
+	reStart  = regexp.MustCompile(`start:\s*(-?\d+(?:\.\d+)?)`)
+	rePts    = regexp.MustCompile(`pts_time:\s*(-?\d+(?:\.\d+)?)`)
 )
 
 func Probe(path string) Info {
@@ -146,6 +149,12 @@ func Probe(path string) Info {
 	}
 	if info.FPS <= 0 {
 		info.FPS = 30
+	}
+	if m := reStart.FindStringSubmatch(out); m != nil {
+		s, _ := strconv.ParseFloat(m[1], 64)
+		if s > 0 && s < 60 {
+			info.Start = s
+		}
 	}
 	info.OK = true
 	return info
@@ -360,4 +369,67 @@ func HideWindow(cmd *exec.Cmd) {
 	}
 	cmd.SysProcAttr.HideWindow = true
 	cmd.SysProcAttr.CreationFlags |= 0x08000000 // CREATE_NO_WINDOW
+}
+// Keyframes 扫出所有 I 帧的时间点（秒，已扣掉容器 start_time）。
+// -skip_frame nokey 让解码器直接丢掉非关键帧，比全片解码快一个量级。
+func Keyframes(path string, start float64) ([]float64, error) {
+	exe, err := Ensure()
+	if err != nil {
+		return nil, err
+	}
+	ffSem <- struct{}{}
+	defer func() { <-ffSem }()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+	defer cancel()
+
+	// -skip_frame 必须写在 -i 前面才对输入解码器生效
+	args := []string{"-hide_banner", "-nostdin", "-skip_frame", "nokey",
+		"-i", path, "-an", "-sn", "-vf", "showinfo", "-f", "null", "-"}
+	cmd := exec.CommandContext(ctx, exe, args...)
+	if HideWin != nil {
+		HideWin(cmd)
+	}
+	var buf bytes.Buffer
+	cmd.Stdout = &buf
+	cmd.Stderr = &buf
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(buf.String())
+		if len(msg) > 400 {
+			msg = msg[len(msg)-400:]
+		}
+		if msg == "" {
+			msg = err.Error()
+		}
+		return nil, errors.New(msg)
+	}
+
+	var ts []float64
+	for _, m := range rePts.FindAllStringSubmatch(buf.String(), -1) {
+		v, perr := strconv.ParseFloat(m[1], 64)
+		if perr != nil {
+			continue
+		}
+		v -= start
+		if v < -0.001 {
+			continue
+		}
+		if v < 0 {
+			v = 0
+		}
+		ts = append(ts, v)
+	}
+	sort.Float64s(ts)
+	out := ts[:0]
+	last := -1.0
+	for _, v := range ts {
+		if v-last > 0.0005 {
+			out = append(out, v)
+			last = v
+		}
+	}
+	if len(out) == 0 {
+		return nil, errors.New("这个视频里扫不出关键帧")
+	}
+	return out, nil
 }
