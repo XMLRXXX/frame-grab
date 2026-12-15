@@ -100,8 +100,11 @@ func (a *App) captureFrame() {
 		a.mu.Lock()
 		a.seqNum++
 		f := &Frame{Time: t, Num: int(t*a.info.FPS) + 1, Img: bm, Raw: raw, Ext: a.format, Sel: true}
-		a.frames = append(a.frames, f)
-		n := len(a.frames)
+		nf := make([]*Frame, len(a.frames), len(a.frames)+8)
+		copy(nf, a.frames)
+		nf = append(nf, f)
+		a.frames = nf
+		n := len(nf)
 		a.mu.Unlock()
 		a.uiToast(fmt.Sprintf("已截取第 %d 帧 · 共 %d 张", f.Num, n))
 	}()
@@ -147,9 +150,12 @@ func (a *App) startBatch() {
 				if bm := decodeToBitmap(raw); bm != nil {
 					a.mu.Lock()
 					a.seqNum++
-					a.frames = append(a.frames, &Frame{
+					nf := make([]*Frame, len(a.frames), len(a.frames)+8)
+					copy(nf, a.frames)
+					nf = append(nf, &Frame{
 						Time: t, Num: int(t*fps) + 1, Img: bm, Raw: raw, Ext: format, Sel: true,
 					})
+					a.frames = nf
 					a.mu.Unlock()
 				}
 			}

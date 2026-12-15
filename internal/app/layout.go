@@ -46,7 +46,7 @@ func (a *App) layout() *layout {
 		leftW = 520
 	}
 
-	resultH := int32(300)
+	resultH := int32(296)
 	videoH := int32(452)
 	if a.ready {
 		// 先按舞台 300 高算，视口不够就压缩舞台，尽量一屏放下

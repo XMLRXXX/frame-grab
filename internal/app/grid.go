@@ -24,7 +24,7 @@ func (a *App) drawResults(g *gfx, L *layout) {
 	y := r.Top + 16
 
 	// 页签
-	t1 := fmt.Sprintf("你的帧 (%d)", len(a.frames))
+	t1 := fmt.Sprintf("你的帧 (%d)", len(a.snap))
 	t2 := fmt.Sprintf("队列 (%d)", len(a.queue))
 	tw1 := g.textW(t1, 14, 700) + 20
 	tw2 := g.textW(t2, 14, 700) + 20
@@ -105,7 +105,10 @@ func (a *App) drawResults(g *gfx, L *layout) {
 }
 
 func (a *App) drawFrameGrid(g *gfx, x0, y0, w, h int32) {
-	if len(a.frames) == 0 {
+	if w <= 20 || h <= 20 {
+		return
+	}
+	if len(a.snap) == 0 {
 		g.text("还没有截取任何帧", x0, y0, w, h/2, 13, 500, 0x005c5045, 1)
 		g.text("用「截取此帧」或右侧的「批量添加帧」开始", x0, y0+24, w, h/2, 12, 500, 0x004a4038, 1)
 		return
@@ -114,7 +117,7 @@ func (a *App) drawFrameGrid(g *gfx, x0, y0, w, h int32) {
 	if cols < 2 {
 		cols = 2
 	}
-	rows := (int32(len(a.frames)) + cols - 1) / cols
+	rows := (int32(len(a.snap)) + cols - 1) / cols
 	contentH := rows*(cardImgH+cardInfoH+cardGap) - cardGap
 	a.gridMax = contentH - h
 	if a.gridMax < 0 {
@@ -144,10 +147,10 @@ func (a *App) drawFrameGrid(g *gfx, x0, y0, w, h int32) {
 	for row := startRow; row <= endRow; row++ {
 		for c := int32(0); c < cols; c++ {
 			idx := int(row*cols + c)
-			if idx >= len(a.frames) {
+			if idx >= len(a.snap) {
 				break
 			}
-			f := a.frames[idx]
+			f := a.snap[idx]
 			cx := x0 + c*(cardW+cardGap)
 			cy := y0 + row*rowH - a.gridScroll
 			a.drawFrameCard(g, f, idx, cx, cy)
@@ -221,8 +224,8 @@ func (a *App) drawFrameCard(g *gfx, f *Frame, idx int, x, y int32) {
 	// 帧号
 	numTxt := "#" + strconv.Itoa(f.Num)
 	nw := g.textW(numTxt, 11, 700) + 12
-	g.roundRect(x+32, y+cardImgH+9, nw, 16, 4, 0x002e2117, 0, 0)
-	g.text(numTxt, x+32, y+cardImgH+9, nw, 16, 11, 700, 0x00fff38f, 1)
+	g.roundRect(x+34, y+cardImgH+9, nw, 16, 4, 0x002e2117, 0, 0)
+	g.text(numTxt, x+34, y+cardImgH+9, nw, 16, 11, 700, 0x00fff38f, 1)
 
 	// 时间
 	g.text(fmtTime(f.Time), x+cardW-108, y+cardImgH+9, 68, 16, 11, 500, 0x0098806f, 2)

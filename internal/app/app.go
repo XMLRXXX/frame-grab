@@ -3,8 +3,12 @@
 package app
 
 import (
+	"archive/zip"
+	"bytes"
 	"fmt"
 	"os"
+	"strconv"
+	"strings"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -86,6 +90,7 @@ type App struct {
 
 	// 结果
 	frames []*Frame
+	snap   []*Frame
 	seqNum int
 
 	// 队列
@@ -119,12 +124,17 @@ type App struct {
 	shotPath string
 	shotAt   time.Time
 	shotDone bool
+	// 自动演练：正常消息循环里跑一段交互再截图
+	livePath string
+	tickN    int
+	pendingOpen string
 
 	// 视图
 	tab        string
 	gridScroll int32
 	gridMax    int32
 	buf        *bitmap
+	gfx        *gfx
 	ffReady    bool
 
 	// 异步
@@ -153,6 +163,7 @@ type frameRes struct {
 /* ---------------- 入口 ---------------- */
 
 func Run(version string, args []string) {
+
 	appVersion = version
 	logf("run() enter, args=%v", args)
 
@@ -180,6 +191,72 @@ func Run(version string, args []string) {
 	theApp = a
 
 	ffmpeg.DataDir = dataDir
+	if len(args) >= 2 {
+		if args[0] == "--probe" {
+			st := time.Now()
+			info := ffmpeg.Probe(args[1])
+			logf("cli probe %v: %+v", time.Since(st).Round(time.Millisecond), info)
+			return
+		}
+		if args[0] == "--zip" && len(args) >= 3 {
+			info := ffmpeg.Probe(args[1])
+			if !info.OK {
+				logf("cli zip probe fail: %s", info.Err)
+				return
+			}
+			plan := ffmpeg.BuildPlan("sec", 2, "", info.Duration, info.FPS)
+			var buf bytes.Buffer
+			zw := zip.NewWriter(&buf)
+			n := 0
+			st := time.Now()
+			for _, t := range plan {
+				raw, err := ffmpeg.Frame(args[1], t, 1920, "png")
+				if err != nil {
+					logf("cli zip frame %.1f err=%v", t, err)
+					continue
+				}
+				w, err := zw.Create(fmt.Sprintf("demo_%06d.png", n))
+				if err == nil {
+					_, _ = w.Write(raw)
+					n++
+				}
+			}
+			_ = zw.Close()
+			dst := filepath.Join(args[2], "cli_test.zip")
+			werr := os.WriteFile(dst, buf.Bytes(), 0o644)
+			logf("cli zip frames=%d bytes=%d took=%v wErr=%v path=%s", n, buf.Len(), time.Since(st).Round(time.Millisecond), werr, dst)
+			return
+		}
+		if args[0] == "--frame" {
+			t := 1.0
+			if len(args) >= 3 {
+				if v, err := strconv.ParseFloat(args[2], 64); err == nil {
+					t = v
+				}
+			}
+			if len(args) < 2 {
+				logf("cli frame: 缺少视频路径")
+				return
+			}
+			out := ""
+			if len(args) >= 4 {
+				out = args[3]
+			} else {
+				base := strings.TrimSuffix(filepath.Base(args[1]), filepath.Ext(args[1]))
+				out = filepath.Join(filepath.Dir(args[1]), fmt.Sprintf("%s_%.1fs.png", base, t))
+			}
+			st := time.Now()
+			raw, err := ffmpeg.Frame(args[1], t, 4096, "png")
+			if err != nil {
+				logf("cli frame %v: err=%v", time.Since(st).Round(time.Millisecond), err)
+				return
+			}
+			werr := os.WriteFile(out, raw, 0o644)
+			logf("cli frame %v: bytes=%d wErr=%v path=%s", time.Since(st).Round(time.Millisecond), len(raw), werr, out)
+			return
+		}
+	}
+
 	ffmpeg.HideWin = ffmpeg.HideWindow
 	a.ffReady = ffmpeg.Ready()
 
@@ -211,6 +288,7 @@ func Run(version string, args []string) {
 
 	var files []string
 	shot := ""
+	live := ""
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--shot":
@@ -218,11 +296,17 @@ func Run(version string, args []string) {
 				shot = args[i+1]
 				i++
 			}
+		case "--live":
+			if i+1 < len(args) {
+				live = args[i+1]
+				i++
+			}
 		default:
 			files = append(files, args[i])
 		}
 	}
 	a.shotPath = shot
+	a.livePath = live
 
 	logf("creating window")
 	title := utf16p(appTitle)
@@ -243,7 +327,7 @@ func Run(version string, args []string) {
 	a.scale = float64(dpiOf(hwnd)) / 96.0
 	a.fitWindow()
 
-	if a.shotPath != "" {
+	if a.shotPath != "" && a.livePath == "" {
 		// 同步渲染一次并存图，用于自动验证界面，不进消息循环
 		if len(files) > 0 && files[0] != "" {
 			a.loadSync(files[0])
@@ -267,6 +351,10 @@ func Run(version string, args []string) {
 	pUpdateWindow.Call(hwnd)
 	pSetForeground.Call(hwnd)
 	pSetTimer.Call(hwnd, 1, 40, 0)
+	if len(files) > 0 && files[0] != "" {
+		logf("queue open from argv: %s", files[0])
+		a.pendingOpen = files[0]
+	}
 
 	logf("=== start v%s", version)
 
@@ -573,6 +661,13 @@ func (a *App) reqFrame(t float64) {
 }
 
 func (a *App) onTick() {
+	if a.pendingOpen != "" && a.tickN >= 2 {
+		p := a.pendingOpen
+		a.pendingOpen = ""
+		logf("open (deferred): %s", p)
+		a.openVideo(p)
+	}
+	a.tickN++
 	if a.ready && a.wantT != a.curAt {
 		a.curSeq++
 		req := frameReq{seq: a.curSeq, t: a.wantT, path: a.path, maxW: 1280, format: "jpg"}

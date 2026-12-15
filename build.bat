@@ -7,7 +7,7 @@ where go >nul 2>nul || (echo 需要先装 Go 1.21 以上 & exit /b 1)
 set /p VER=<VERSION
 
 echo [1/3] 生成图标与版本信息
-goversioninfo -64 -o rsrc_windows_amd64.syso -icon build\icon.ico -manifest build\app.manifest build\versioninfo.json
+goversioninfo -64 -o cmd\framegrab\rsrc_windows_amd64.syso -icon build\icon.ico -manifest build\app.manifest build\versioninfo.json
 if errorlevel 1 goto :fail
 
 rem 不要加 -s -w：剥掉符号表容易被杀软当成加壳木马
@@ -15,7 +15,7 @@ echo [2/3] 编译 %VER%
 set GOOS=windows
 set GOARCH=amd64
 set CGO_ENABLED=0
-go build -trimpath -ldflags "-H=windowsgui -X main.version=%VER%" -o FrameGrab.exe .
+go build -trimpath -ldflags "-H=windowsgui -X main.version=%VER%" -o FrameGrab.exe .\cmd\framegrab
 if errorlevel 1 goto :fail
 
 echo [3/3] 完成

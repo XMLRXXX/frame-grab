@@ -31,13 +31,30 @@ func (a *App) paint() {
 	if a.buf == nil {
 		return
 	}
-	g := newGfx(a.buf.dc, a.scale)
+	if a.gfx == nil || a.gfx.scale != a.scale {
+		a.gfx = newGfx(a.buf.dc, a.scale)
+	} else {
+		a.gfx.hdc = a.buf.dc
+	}
+	g := a.gfx
 	a.draw(g)
 	a.buf.blit(hdc, 0, 0, a.W, a.H)
 }
 
 func (a *App) draw(g *gfx) {
 	L := a.layout()
+	// 绘制用快照，避免和后台取帧 goroutine 抢同一个 slice
+	a.mu.Lock()
+	if len(a.frames) > 0 {
+		if cap(a.snap) < len(a.frames) {
+			a.snap = make([]*Frame, len(a.frames))
+		}
+		a.snap = a.snap[:len(a.frames)]
+		copy(a.snap, a.frames)
+	} else {
+		a.snap = a.snap[:0]
+	}
+	a.mu.Unlock()
 
 	// 底色
 	g.fill(0, 0, L.lw, L.lh, colBg)
