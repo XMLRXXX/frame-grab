@@ -91,6 +91,17 @@ type Info struct {
 	Codec    string
 	Rotate   int
 	Start    float64 // 容器起始时间，mp4 常见 0，部分封装非 0，抽帧时间要扣掉
+
+	// 媒体信息面板用，全部从同一次 -i 的 stderr 里解析，不多跑进程
+	Container string
+	Profile   string
+	PixFmt    string
+	VBitrate  int
+	ACodec    string
+	ASample   int
+	AChannels string
+	ABitrate  int
+	Size      int64 // 文件字节数
 }
 
 var (
@@ -100,6 +111,14 @@ var (
 	reFPS    = regexp.MustCompile(`([\d.]+)\s*fps`)
 	reRotate = regexp.MustCompile(`rotate\s*:\s*(-?\d+)`)
 	reStart  = regexp.MustCompile(`start:\s*(-?\d+(?:\.\d+)?)`)
+	reCont   = regexp.MustCompile(`Input #0,\s*([^,]+),`)
+	reProf   = regexp.MustCompile(`Video:\s*[A-Za-z0-9_]+\s*\(([^)]*)\)`)
+	rePix    = regexp.MustCompile(`\),\s*(yuv[0-9a-z]+|rgb[0-9a-z]+|gbr[0-9a-z]+|gray[0-9]*|nv1[12]|p0[0-9]+[a-z]*),`)
+	reVbr    = regexp.MustCompile(`Video:[^\n]*?(\d+)\s*kb/s`)
+	reACodec = regexp.MustCompile(`Audio:\s*([A-Za-z0-9_]+)`)
+	reASamp  = regexp.MustCompile(`(\d+)\s*Hz`)
+	reAChan  = regexp.MustCompile(`(mono|stereo|quad|5\.1|7\.1)`)
+	reAbr    = regexp.MustCompile(`Audio:[^\n]*?(\d+)\s*kb/s`)
 	rePts    = regexp.MustCompile(`pts_time:\s*(-?\d+(?:\.\d+)?)`)
 )
 
@@ -149,6 +168,36 @@ func Probe(path string) Info {
 	}
 	if info.FPS <= 0 {
 		info.FPS = 30
+	}
+	if fi, err := os.Stat(path); err == nil {
+		info.Size = fi.Size()
+	}
+	if m := reCont.FindStringSubmatch(out); m != nil {
+		info.Container = strings.TrimSpace(m[1])
+		if i := strings.Index(info.Container, ","); i > 0 {
+			info.Container = info.Container[:i]
+		}
+	}
+	if m := reProf.FindStringSubmatch(out); m != nil {
+		info.Profile = strings.TrimSpace(m[1])
+	}
+	if m := rePix.FindStringSubmatch(out); m != nil {
+		info.PixFmt = m[1]
+	}
+	if m := reVbr.FindStringSubmatch(out); m != nil {
+		info.VBitrate, _ = strconv.Atoi(m[1])
+	}
+	if m := reACodec.FindStringSubmatch(out); m != nil {
+		info.ACodec = strings.ToLower(m[1])
+		if m2 := reASamp.FindStringSubmatch(out); m2 != nil {
+			info.ASample, _ = strconv.Atoi(m2[1])
+		}
+		if m2 := reAChan.FindStringSubmatch(out); m2 != nil {
+			info.AChannels = m2[1]
+		}
+		if m2 := reAbr.FindStringSubmatch(out); m2 != nil {
+			info.ABitrate, _ = strconv.Atoi(m2[1])
+		}
 	}
 	if m := reStart.FindStringSubmatch(out); m != nil {
 		s, _ := strconv.ParseFloat(m[1], 64)

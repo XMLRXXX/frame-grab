@@ -203,6 +203,11 @@ func (a *App) drawPanel(g *gfx, L *layout) {
 		g.text(tip, x0, y-4, w, 18, 11, 500, 0x00544a3f, 0)
 	}
 
+	// 媒体信息：补在输出设置下面，别让这儿空一大片
+	if a.ready {
+		a.mediaBox(g, x0, y+14, w, p.Top+ph-52)
+	}
+
 	// 底部状态
 	if y+40 < p.Top+ph {
 		yy := p.Top + ph - 34
@@ -465,4 +470,178 @@ func (a *App) rangeBtn(g *gfx, id, tag string, v float64, x, y, w int32) {
 		val = fmtTime(v)
 	}
 	g.text(val, r.Left+9+lw+6, r.Top, r.w()-18-lw-6, r.h(), 12, 600, colText, 0)
+}
+
+/* ---------------- 媒体信息 ---------------- */
+
+// mediaBox 右上角的媒体信息卡。数据全部来自打开文件时那一次 ffmpeg -i，
+// 不多跑进程；面板太矮放不下就整块不画，不去挤糊上面的控件。
+func (a *App) mediaBox(g *gfx, x, y, w, maxY int32) {
+	rows := a.mediaRows()
+	if len(rows) == 0 {
+		return
+	}
+	// 行高跟着可用高度收：窗口矮一点也要能塞下，别整块消失
+	rowH := int32(18)
+	head := int32(24)
+	pad := int32(7)
+	for rowH > 14 && y+head+int32(len(rows))*rowH+pad > maxY {
+		rowH--
+	}
+	boxH := head + int32(len(rows))*rowH + pad
+	if y+boxH > maxY || boxH < 36 {
+		return
+	}
+	g.roundRect(x, y, w, boxH, 8, colSurface2, colLine, 1)
+	g.fill(x+12, y+9, 3, 10, colAccent)
+	g.text("媒体信息", x+20, y+6, w-32, 15, 11, 700, 0x00d0bfae, 0)
+
+	yy := y + head
+	for _, r := range rows {
+		g.text(r.label, x+12, yy, 40, rowH-1, 10, 500, 0x008a7666, 0)
+		g.text(fitJoin(g, r.parts, w-64, 10), x+50, yy, w-62, rowH-1, 10, 500, 0x00b8a696, 0)
+		yy += rowH
+	}
+}
+
+type mediaRow struct {
+	label string
+	parts []string
+}
+
+func (a *App) mediaRows() []mediaRow {
+	inf := a.info
+	codec := codecName(inf.Codec)
+	if inf.Profile != "" && codec != "" {
+		codec += " " + inf.Profile
+	}
+	res := fmt.Sprintf("%d×%d", inf.Width, inf.Height)
+	rows := []mediaRow{
+		{"文件", cutParts([]string{inf.Container, fmtSize(inf.Size), fmtDur(inf.Duration)})},
+		{"视频", cutParts([]string{codec, res, inf.PixFmt})},
+		{"码率", cutParts([]string{fpsText(inf.FPS), kbps(inf.VBitrate)})},
+	}
+	if inf.ACodec == "" {
+		rows = append(rows, mediaRow{"音频", []string{"无音轨"}})
+	} else {
+		rows = append(rows, mediaRow{"音频", cutParts([]string{
+			codecName(inf.ACodec), khz(inf.ASample), inf.AChannels, kbps(inf.ABitrate),
+		})})
+	}
+	return rows
+}
+
+func cutParts(p []string) []string {
+	out := p[:0]
+	for _, s := range p {
+		if s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// fitJoin 用 · 拼起来，超宽就从后往前丢，保证不裁字
+func fitJoin(g *gfx, parts []string, w, size int32) string {
+	s := ""
+	for i, p := range parts {
+		next := p
+		if s != "" {
+			next = s + " · " + p
+		}
+		if g.textW(next, size, 500) > w {
+			if i == 0 {
+				return p
+			}
+			return s
+		}
+		s = next
+	}
+	return s
+}
+
+func codecName(c string) string {
+	switch strings.ToLower(c) {
+	case "":
+		return ""
+	case "h264", "avc1":
+		return "H.264"
+	case "hevc", "h265", "hev1":
+		return "H.265"
+	case "av1":
+		return "AV1"
+	case "vp9":
+		return "VP9"
+	case "vp8":
+		return "VP8"
+	case "mpeg4":
+		return "MPEG-4"
+	case "prores":
+		return "ProRes"
+	case "aac":
+		return "AAC"
+	case "mp3":
+		return "MP3"
+	case "opus":
+		return "Opus"
+	case "ac3":
+		return "AC-3"
+	case "flac":
+		return "FLAC"
+	}
+	return strings.ToUpper(c)
+}
+
+func fpsText(f float64) string {
+	if f <= 0 {
+		return ""
+	}
+	if f == float64(int64(f)) {
+		return strconv.FormatInt(int64(f), 10) + " fps"
+	}
+	return strconv.FormatFloat(f, 'f', 3, 64) + " fps"
+}
+
+func kbps(v int) string {
+	if v <= 0 {
+		return ""
+	}
+	return strconv.Itoa(v) + " kb/s"
+}
+
+func khz(v int) string {
+	if v <= 0 {
+		return ""
+	}
+	if v%1000 == 0 {
+		return strconv.Itoa(v/1000) + " kHz"
+	}
+	return strconv.Itoa(v) + " Hz"
+}
+
+func fmtSize(n int64) string {
+	if n <= 0 {
+		return ""
+	}
+	switch {
+	case n >= 1<<30:
+		return strconv.FormatFloat(float64(n)/(1<<30), 'f', 2, 64) + " GB"
+	case n >= 1<<20:
+		return strconv.FormatFloat(float64(n)/(1<<20), 'f', 1, 64) + " MB"
+	case n >= 1<<10:
+		return strconv.FormatFloat(float64(n)/(1<<10), 'f', 0, 64) + " KB"
+	}
+	return strconv.FormatInt(n, 10) + " B"
+}
+
+func fmtDur(d float64) string {
+	if d <= 0 {
+		return ""
+	}
+	m := int(d) / 60
+	s := d - float64(m*60)
+	if m > 0 {
+		return fmt.Sprintf("%d 分 %04.1f 秒", m, s)
+	}
+	return fmt.Sprintf("%.1f 秒", s)
 }

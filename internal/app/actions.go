@@ -72,6 +72,8 @@ func (a *App) openVideo(path string) {
 		a.sheet = nil
 	}
 	a.sheetOK = false
+	a.sheetN = 0
+	a.sheetFPS = 0
 	if a.curBmp != nil {
 		a.curBmp.free()
 		a.curBmp = nil

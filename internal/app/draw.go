@@ -239,7 +239,7 @@ func (a *App) drawStage(g *gfx, st rect) {
 	if a.drag == "timeline" && a.info.Duration > 0 && a.sheetOK && a.sheet != nil {
 		dst := fitRect(st, a.sheet.W/10, a.sheet.H/6)
 		g.fill(dst.Left, dst.Top, dst.w(), dst.h(), colBlack)
-		if a.drawSheetCell(g, dst, a.curAt/a.info.Duration) {
+		if a.drawSheetCell(g, dst, a.curAt) {
 			a.stageBadge(g, st)
 			return
 		}
@@ -511,12 +511,24 @@ func (a *App) drawOverview(g *gfx, L *layout) {
 		}
 		g.roundRect(cx, cy, cw, ch, 6, colCard, bord, 1)
 
-		// 从缩略图拼图里取最近的格子，不额外解码
-		if cellW > 0 {
-			idx := int32((float64(i) + 0.5) * float64(tcols*trows) / nf)
-			if idx >= tcols*trows {
-				idx = tcols*trows - 1
+		// 取格和时间标签走同一套映射：先算这一格的中心时间，再换成拼图里的格号，
+		// 标签写的是格号对应的真实时间，所以图和时间永远对得上（以前各算各的，短片整段错位）
+		target := a.info.Duration * (float64(i) + 0.5) / nf
+		t := target
+		var idx int32
+		if cellW > 0 && a.sheetFPS > 0 {
+			idx = int32(target*a.sheetFPS + 0.5)
+			last := a.sheetN - 1
+			if last < 0 || last > tcols*trows-1 {
+				last = tcols*trows - 1
 			}
+			if idx > last {
+				idx = last
+			}
+			if idx < 0 {
+				idx = 0
+			}
+			t = float64(idx) / a.sheetFPS
 			sxc := (idx % tcols) * cellW
 			syc := (idx / tcols) * cellH
 			g.fill(cx+2, cy+2, cw-4, ch-4, colBlack)
@@ -524,9 +536,6 @@ func (a *App) drawOverview(g *gfx, L *layout) {
 		} else {
 			g.text("…", cx, cy, cw, ch, 12, 500, colHint, 1)
 		}
-
-		// 每格左下角标时间
-		t := a.info.Duration * (float64(i) + 0.5) / nf
 		lab := fmtTime(t)
 		lw := g.textW(lab, 10, 500) + 12
 		ly := cy + ch - 20

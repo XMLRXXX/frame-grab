@@ -59,6 +59,13 @@ func (f *Frame) free() {
 	}
 }
 
+// sheetResult 缩略图拼图 + 实际有画面的格数 + 采样率
+type sheetResult struct {
+	bm  *bitmap
+	n   int32
+	fps float64
+}
+
 type QueueItem struct {
 	Path  string
 	Name  string
@@ -98,6 +105,8 @@ type App struct {
 	sheetCol int32
 	sheetDur float64
 	sheetOK  bool
+	sheetN   int32   // 拼图里真正有画面的格数（1..60）
+	sheetFPS float64 // 拼图的采样率，用来把时间换算成格子
 
 	// 参数
 	mode     string
@@ -177,7 +186,7 @@ type App struct {
 	reqCh   chan frameReq
 	resCh   chan frameRes
 	sheetCh chan string
-	sheetRes chan *bitmap
+	sheetRes chan *sheetResult
 	repaint  chan struct{}
 }
 
@@ -227,7 +236,7 @@ func Run(version string, args []string) {
 		reqCh:    make(chan frameReq, 4),
 		resCh:    make(chan frameRes, 4),
 		sheetCh:  make(chan string, 1),
-		sheetRes: make(chan *bitmap, 1),
+		sheetRes: make(chan *sheetResult, 1),
 		repaint:  make(chan struct{}, 1),
 	}
 	theApp = a
@@ -537,8 +546,10 @@ func wndProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 	case wmGetMinMaxInfo:
 		if a != nil {
 			mm := (*minMaxInfo)(unsafe.Pointer(lParam))
-			mm.PtMinTrackSize.X = a.s(980)
-			mm.PtMinTrackSize.Y = a.s(620)
+			// 右栏固定一列控件，矮于 860 就开始把「媒体信息」「假设帧率」挤掉，
+			// 干脆把窗口下限卡到放得下为止，别让人拖出一块截断的界面
+			mm.PtMinTrackSize.X = a.s(1180)
+			mm.PtMinTrackSize.Y = a.s(860)
 		}
 		return 0
 	case wmTimer:
@@ -668,12 +679,12 @@ func (a *App) frameWorker() {
 
 func (a *App) sheetWorker() {
 	for p := range a.sheetCh {
-		bm := buildSheet(p, a.info)
+		sr := buildSheet(p, a.info)
 		select {
-		case a.sheetRes <- bm:
+		case a.sheetRes <- sr:
 		default:
-			if bm != nil {
-				bm.free()
+			if sr != nil && sr.bm != nil {
+				sr.bm.free()
 			}
 		}
 		pPostMessageW.Call(a.hwnd, wmApp, 0, 0)
@@ -704,12 +715,16 @@ func (a *App) drainAsync() {
 		a.stopping = false
 	}
 	select {
-	case bm := <-a.sheetRes:
+	case sr := <-a.sheetRes:
 		if a.sheet != nil {
 			a.sheet.free()
 		}
-		a.sheet = bm
-		a.sheetOK = bm != nil
+		if sr != nil {
+			a.sheet, a.sheetN, a.sheetFPS = sr.bm, sr.n, sr.fps
+		} else {
+			a.sheet, a.sheetN, a.sheetFPS = nil, 0, 0
+		}
+		a.sheetOK = a.sheet != nil
 	default:
 	}
 	pInvalidateRect.Call(a.hwnd, 0, 0)

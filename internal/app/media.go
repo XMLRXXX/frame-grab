@@ -7,21 +7,27 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"unsafe"
 
 	"tinytools/frame-grab/internal/ffmpeg"
 )
 
 // buildSheet 一次 ffmpeg 调用把整段视频抽成 10x6 的缩略图拼图，
 // 拖动时间轴时按格子取图，做到零延迟。
-func buildSheet(path string, info ffmpeg.Info) *bitmap {
+func buildSheet(path string, info ffmpeg.Info) *sheetResult {
 	exe, err := ffmpeg.Ensure()
 	if err != nil || info.Duration <= 0 {
 		return nil
 	}
 	cols, rows := 10, 6
+	// 以前这里卡了 8fps：片子短于 7.5 秒就填不满 60 格，尾巴一片黑，
+	// 而时间标签又按 60 格均分算，图和时间对不上。改成按片长算，只留 30fps 兜底。
 	fps := float64(cols*rows) / info.Duration
-	if fps > 8 {
-		fps = 8
+	if fps > 30 {
+		fps = 30
+	}
+	if fps < 0.005 {
+		fps = 0.005
 	}
 	tmp := filepath.Join(dataDir(), "sheet.jpg")
 	_ = os.Remove(tmp)
@@ -39,20 +45,53 @@ func buildSheet(path string, info ffmpeg.Info) *bitmap {
 		return nil
 	}
 	_ = os.Remove(tmp)
-	return decodeToBitmap(raw)
+	bm := decodeToBitmap(raw)
+	if bm == nil {
+		return nil
+	}
+	return &sheetResult{bm: bm, n: countSheetCells(bm, cols, rows), fps: fps}
+}
+
+// countSheetCells 从最后一格往回数，数出拼图里真正有画面的格数。
+// tile 滤镜填不满时补纯黑，取每格几个采样点判断，避免把"最后一帧刚好是黑场"当成空格。
+func countSheetCells(bm *bitmap, cols, rows int) int32 {
+	if bm == nil || bm.bits == 0 || cols <= 0 || rows <= 0 {
+		return 0
+	}
+	px := unsafe.Slice((*uint32)(unsafe.Pointer(bm.bits)), int(bm.W)*int(bm.H))
+	cw, chh := bm.W/int32(cols), bm.H/int32(rows)
+	for i := cols*rows - 1; i >= 0; i-- {
+		cx := int32(i%cols) * cw
+		cy := int32(i/cols) * chh
+		pts := [3][2]int32{{cw / 2, chh / 2}, {cw / 4, chh / 4}, {cw * 3 / 4, chh * 3 / 4}}
+		for _, p := range pts {
+			x, y := cx+p[0], cy+p[1]
+			if x >= 0 && y >= 0 && x < bm.W && y < bm.H && px[y*bm.W+x]&0x00ffffff != 0 {
+				return int32(i + 1)
+			}
+		}
+	}
+	return 0
 }
 
 // sheetCell 从拼图里取第 i 格，画到目标矩形（已算好等比位置）
-func (a *App) drawSheetCell(g *gfx, dst rect, frac float64) bool {
+func (a *App) drawSheetCell(g *gfx, dst rect, t float64) bool {
 	if a.sheet == nil || a.sheet.W <= 0 || a.sheet.H <= 0 {
 		return false
 	}
 	cols, rows := int32(10), int32(6)
 	cw := a.sheet.W / cols
 	ch := a.sheet.H / rows
-	i := int32(frac * float64(cols*rows))
-	if i >= cols*rows {
-		i = cols*rows - 1
+	i := int32(0)
+	if a.sheetFPS > 0 {
+		i = int32(t*a.sheetFPS + 0.5)
+	}
+	last := a.sheetN - 1
+	if last < 0 || last > cols*rows-1 {
+		last = cols*rows - 1
+	}
+	if i > last {
+		i = last
 	}
 	if i < 0 {
 		i = 0
@@ -80,7 +119,9 @@ func (a *App) loadSync(path string) {
 		a.curBmp = decodeToBitmap(raw)
 	}
 	// 同步建缩略图拼图，截图里能看到概览带
-	a.sheet = buildSheet(path, info)
+	if sr := buildSheet(path, info); sr != nil {
+		a.sheet, a.sheetN, a.sheetFPS = sr.bm, sr.n, sr.fps
+	}
 	a.sheetOK = a.sheet != nil
 	// 造一批样例帧，方便一次看清网格与勾选状态
 	for i := 0; i < 8; i++ {
