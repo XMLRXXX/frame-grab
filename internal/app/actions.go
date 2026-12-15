@@ -60,6 +60,9 @@ func (a *App) openVideo(path string) {
 	a.keyFor = ""
 	a.keyErr = ""
 	a.wantT = 0
+	for _, f := range a.frames {
+		f.free()
+	}
 	a.frames = nil
 	a.queue = nil
 	a.tab = "frames"
@@ -272,9 +275,7 @@ func (a *App) deleteSelected() {
 	kept := a.frames[:0]
 	for _, f := range a.frames {
 		if f.Sel {
-			if f.Img != nil {
-				f.Img.free()
-			}
+			f.free()
 			continue
 		}
 		kept = append(kept, f)

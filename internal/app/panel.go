@@ -12,11 +12,8 @@ import (
 // drawPanel 右栏：取帧参数 + 输出设置
 func (a *App) drawPanel(g *gfx, L *layout) {
 	p := L.right
-	// 高度按内容收，最多到底
-	ph := int32(756)
-	if p.Top+ph > L.lh-10 {
-		ph = L.lh - 10 - p.Top
-	}
+	// 高度铺满整栏，三块卡片的底边对齐
+	ph := p.h()
 	g.roundRect(p.Left, p.Top, p.w(), ph, cardRad, colSurface, colLine, 1)
 
 	x0 := p.Left + 22
@@ -218,7 +215,9 @@ func (a *App) drawPanel(g *gfx, L *layout) {
 		}
 		g.circle(x0+3, yy+9, 3, c)
 		g.text(state, x0+12, yy, w-40, 20, 11, 500, colMuted, 0)
-		g.text("v"+appVersion, x0+w-50, yy, 50, 20, 11, 500, 0x004a3f35, 2)
+		ver := "v" + appVersion
+		vw := g.textW(ver, 11, 500) + 8
+		g.text(ver, x0+w-vw, yy, vw, 20, 11, 500, 0x004a3f35, 2)
 	}
 }
 

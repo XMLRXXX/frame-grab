@@ -89,28 +89,40 @@ func (a *App) onDblClick(x, y int32) {}
 
 func (a *App) onWheel(x, y, delta int32) {
 	L := a.layout()
-	// 只有结果网格吃滚轮；视频区/空白区滚不动，避免画面被滚出可视区
-	if !L.results.in(x, y+a.scroll) {
+	// 结果网格里滚缩略图
+	if L.resultGrid.in(x, y+a.scroll) {
+		// 滚轮向前（delta>0）＝ 往下翻，跟浏览器/资源管理器一致
+		a.gridScroll += delta * 60
+		if a.gridScroll < 0 {
+			a.gridScroll = 0
+		}
+		if a.gridMax > 0 && a.gridScroll > a.gridMax {
+			a.gridScroll = a.gridMax
+		}
+		pInvalidateRect.Call(a.hwnd, 0, 0)
 		return
 	}
-	a.gridScroll -= delta * 60
-	if a.gridScroll < 0 {
-		a.gridScroll = 0
+	// 只有小窗口堆叠、整页放不下时才滚页面；双栏模式 scrollMax 恒为 0
+	if a.scrollMax > 0 {
+		a.scroll += delta * 60
+		if a.scroll < 0 {
+			a.scroll = 0
+		}
+		if a.scroll > a.scrollMax {
+			a.scroll = a.scrollMax
+		}
+		pInvalidateRect.Call(a.hwnd, 0, 0)
 	}
-	if a.gridMax > 0 && a.gridScroll > a.gridMax {
-		a.gridScroll = a.gridMax
-	}
-	pInvalidateRect.Call(a.hwnd, 0, 0)
 }
 
 func (a *App) scrollGridBar(y int32) {
 	L := a.layout()
-	gridTop := L.results.Top + 60 - a.scroll
-	gridH := L.results.h() - 76
-	if gridH <= 0 || a.gridMax <= 0 {
+	gv := L.resultGrid
+	y += a.scroll
+	if gv.h() <= 0 || a.gridMax <= 0 {
 		return
 	}
-	f := float64(y-gridTop) / float64(gridH)
+	f := float64(y-gv.Top) / float64(gv.h())
 	if f < 0 {
 		f = 0
 	}
@@ -141,9 +153,7 @@ func (a *App) scrubTo(x int32) {
 }
 
 func (a *App) timelineRect(L *layout) rect {
-	v := L.video
-	stageH := v.h() - 44 - timelineH - ctrlH
-	return rect{v.Left, v.Top + 44 + stageH, v.Right, v.Top + 44 + stageH + timelineH}
+	return L.timeline
 }
 
 /* ---------------- 键盘 ---------------- */
@@ -312,9 +322,7 @@ func (a *App) click(id string) {
 		}
 		if askYesNo("清空全部", "要清空所有已截取的帧吗？清空后不能恢复。") {
 			for _, f := range a.frames {
-				if f.Img != nil {
-					f.Img.free()
-				}
+				f.free()
 			}
 			a.frames = nil
 			a.gridScroll = 0
@@ -333,6 +341,12 @@ func (a *App) click(id string) {
 		a.runQueue()
 	case id == "ver":
 		a.showAbout()
+	case strings.HasPrefix(id, "ov:"):
+		if a.info.Duration > 0 && a.ovN > 0 {
+			if k, err := strconv.Atoi(id[3:]); err == nil {
+				a.seek(a.info.Duration * (float64(k) + 0.5) / float64(a.ovN))
+			}
+		}
 	case strings.HasPrefix(id, "frame:"):
 		a.frameAction(id)
 	}
@@ -397,9 +411,7 @@ func (a *App) frameAction(id string) {
 	case "dl":
 		a.saveOne(f)
 	case "del":
-		if f.Img != nil {
-			f.Img.free()
-		}
+		f.free()
 		a.frames = append(a.frames[:idx], a.frames[idx+1:]...)
 	}
 	pInvalidateRect.Call(a.hwnd, 0, 0)

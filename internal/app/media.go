@@ -42,8 +42,8 @@ func buildSheet(path string, info ffmpeg.Info) *bitmap {
 	return decodeToBitmap(raw)
 }
 
-// sheetCell 从拼图里取第 i 格，画到舞台区域
-func (a *App) drawSheetCell(g *gfx, st rect, frac float64) bool {
+// sheetCell 从拼图里取第 i 格，画到目标矩形（已算好等比位置）
+func (a *App) drawSheetCell(g *gfx, dst rect, frac float64) bool {
 	if a.sheet == nil || a.sheet.W <= 0 || a.sheet.H <= 0 {
 		return false
 	}
@@ -60,16 +60,7 @@ func (a *App) drawSheetCell(g *gfx, st rect, frac float64) bool {
 	cx := (i % cols) * cw
 	cy := (i / cols) * ch
 
-	bw, bh := float64(st.w()), float64(st.h())
-	sc := bw / float64(cw)
-	if float64(ch)*sc > bh {
-		sc = bh / float64(ch)
-	}
-	dw := int32(float64(cw) * sc)
-	dh := int32(float64(ch) * sc)
-	dx := st.Left + (st.w()-dw)/2
-	dy := st.Top + (st.h()-dh)/2
-	a.sheet.blitPart(g.hdc, cx, cy, cw, ch, g.px(dx), g.px(dy), g.px(dw), g.px(dh))
+	a.sheet.blitPart(g.hdc, cx, cy, cw, ch, g.px(dst.Left), g.px(dst.Top), g.px(dst.w()), g.px(dst.h()))
 	return true
 }
 // loadSync 同步打开视频并取首帧，只给 --shot 验证模式用
@@ -88,9 +79,12 @@ func (a *App) loadSync(path string) {
 	if err == nil {
 		a.curBmp = decodeToBitmap(raw)
 	}
-	// 造三张样例帧，方便一次看清网格与勾选状态
-	for i := 0; i < 3; i++ {
-		t := info.Duration * float64(i+1) / 5.0
+	// 同步建缩略图拼图，截图里能看到概览带
+	a.sheet = buildSheet(path, info)
+	a.sheetOK = a.sheet != nil
+	// 造一批样例帧，方便一次看清网格与勾选状态
+	for i := 0; i < 8; i++ {
+		t := info.Duration * float64(i+1) / 9.0
 		r2, e := ffmpeg.Frame(path, t, a.maxWValue(), a.format)
 		if e != nil {
 			continue

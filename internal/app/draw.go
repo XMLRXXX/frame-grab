@@ -79,6 +79,7 @@ func (a *App) draw(g *gfx) {
 	clipR := g.rc(padX-2, 98, L.lw-padX*2+4, L.lh-98)
 	pIntersectClip.Call(g.hdc, uintptr(clipR.Left), uintptr(clipR.Top), uintptr(clipR.Right), uintptr(clipR.Bottom))
 	a.drawVideoCard(g, L)
+	a.drawOverview(g, L)
 	a.drawResults(g, L)
 	pRestoreDC.Call(g.hdc, dcSave)
 	g.oy = 0
@@ -182,13 +183,12 @@ func (a *App) drawVideoCard(g *gfx, L *layout) {
 		return
 	}
 
-	// 顶条
-	tb := rect{v.Left, v.Top, v.Right, v.Top + 44}
+	// 顶条：名字一行、参数一行，右侧更换文件
+	tb := L.topbar
 	g.fill(tb.Left+1, tb.Top+1, tb.w()-2, tb.h()-1, colSurface2)
-	g.text("⟳", tb.Left+18, tb.Top, 18, 44, 14, 700, colAccent, 0)
-	g.text(a.name, tb.Left+40, tb.Top, tb.w()-420, 44, 13, 700, 0x00f5e7db, 0)
-	// 更换文件：载入之后还能原地换片，不用关窗口重开
-	rp := rect{tb.Right - 18 - 108, tb.Top + 8, tb.Right - 18, tb.Top + 8 + 28}
+	g.text("⟳", tb.Left+18, tb.Top, 18, tb.h(), 14, 700, colAccent, 0)
+
+	rp := rect{tb.Right - 18 - 104, tb.Top + 8, tb.Right - 18, tb.Top + 36}
 	a.addHit("repick", rp, 1)
 	rpbg := uint32(0x002f2118)
 	rpbd := uint32(0x004a3324)
@@ -197,29 +197,49 @@ func (a *App) drawVideoCard(g *gfx, L *layout) {
 		rpbd = uint32(colAccent)
 	}
 	g.roundRect(rp.Left, rp.Top, rp.w(), rp.h(), 8, rpbg, rpbd, 1)
-	g.text("⇄", rp.Left+12, rp.Top, 18, rp.h(), 13, 700, colAccent, 0)
-	g.text("更换文件", rp.Left+32, rp.Top, rp.w()-38, rp.h(), 12, 700, colAccent, 0)
+	g.text("⇄", rp.Left+11, rp.Top, 16, rp.h(), 13, 700, colAccent, 0)
+	g.text("更换文件", rp.Left+29, rp.Top, rp.w()-34, rp.h(), 12, 700, colAccent, 0)
+
+	nw := rp.Left - 12 - (tb.Left + 40)
+	if nw < 60 {
+		nw = 60
+	}
+	g.text(a.name, tb.Left+40, tb.Top+4, nw, 18, 13, 700, 0x00f5e7db, 0)
 	meta := fmt.Sprintf("%d×%d · %.1f fps · %s", a.info.Width, a.info.Height, a.info.FPS, fmtTime(a.info.Duration))
-	g.text(meta, rp.Left-14-282, tb.Top, 282, 44, 12, 500, colMuted, 2)
+	g.text(meta, tb.Left+40, tb.Top+23, nw, 16, 11, 500, colMuted, 0)
 
 	// 舞台
-	stageH := v.h() - 44 - timelineH - ctrlH
-	st := rect{v.Left, tb.Bottom, v.Right, tb.Bottom + stageH}
-	g.fill(st.Left, st.Top, st.w(), st.h(), colBlack)
-	a.drawStage(g, st)
+	a.drawStage(g, L.stage)
 
 	// 时间轴
-	tl := rect{v.Left, st.Bottom, v.Right, st.Bottom + timelineH}
-	a.drawTimeline(g, tl)
+	a.drawTimeline(g, L.timeline)
 
 	// 控制台
-	ct := rect{v.Left, tl.Bottom, v.Right, v.Bottom}
-	a.drawControls(g, ct)
+	a.drawControls(g, L.ctrl)
+}
+
+// fitRect 把 srcW×srcH 等比放进 box 并居中
+func fitRect(box rect, srcW, srcH int32) rect {
+	if srcW <= 0 || srcH <= 0 {
+		return box
+	}
+	sc := float64(box.w()) / float64(srcW)
+	if float64(srcH)*sc > float64(box.h()) {
+		sc = float64(box.h()) / float64(srcH)
+	}
+	dw := int32(float64(srcW)*sc + 0.5)
+	dh := int32(float64(srcH)*sc + 0.5)
+	dx := box.Left + (box.w()-dw)/2
+	dy := box.Top + (box.h()-dh)/2
+	return rect{dx, dy, dx + dw, dy + dh}
 }
 
 func (a *App) drawStage(g *gfx, st rect) {
-	if a.drag == "timeline" && a.info.Duration > 0 {
-		if a.drawSheetCell(g, st, a.curAt/a.info.Duration) {
+	// 拖时间轴时用缩略图拼图顶上，零延迟
+	if a.drag == "timeline" && a.info.Duration > 0 && a.sheetOK && a.sheet != nil {
+		dst := fitRect(st, a.sheet.W/10, a.sheet.H/6)
+		g.fill(dst.Left, dst.Top, dst.w(), dst.h(), colBlack)
+		if a.drawSheetCell(g, dst, a.curAt/a.info.Duration) {
 			a.stageBadge(g, st)
 			return
 		}
@@ -229,18 +249,10 @@ func (a *App) drawStage(g *gfx, st rect) {
 		g.text("正在取画面…", st.Left, st.Top, st.w(), st.h(), 13, 500, colMuted, 1)
 		return
 	}
-	// 等比缩放居中
-	sw, sh := float64(pic.W), float64(pic.H)
-	bw, bh := float64(st.w()), float64(st.h())
-	sc := bw / sw
-	if sh*sc > bh {
-		sc = bh / sh
-	}
-	dw := int32(sw * sc)
-	dh := int32(sh * sc)
-	dx := st.Left + (st.w()-dw)/2
-	dy := st.Top + (st.h()-dh)/2
-	pic.blit(g.hdc, g.px(dx), g.px(dy), g.px(dw), g.px(dh))
+	// 黑底只铺画面本身的范围，竖屏素材两侧不会拖出两条黑边
+	dst := fitRect(st, pic.W, pic.H)
+	g.fill(dst.Left, dst.Top, dst.w(), dst.h(), colBlack)
+	pic.blit(g.hdc, g.px(dst.Left), g.px(dst.Top), g.px(dst.w()), g.px(dst.h()))
 
 	a.stageBadge(g, st)
 }
@@ -257,7 +269,7 @@ func (a *App) stageBadge(g *gfx, st rect) {
 /* ---------------- 时间轴 ---------------- */
 
 func (a *App) drawTimeline(g *gfx, tl rect) {
-	trackY := tl.Top + 26
+	trackY := tl.Top + 19
 	trackX := tl.Left + 20
 	trackW := tl.w() - 40
 	track := rect{trackX, trackY, trackX + trackW, trackY + 6}
@@ -303,24 +315,38 @@ func (a *App) drawTimeline(g *gfx, tl rect) {
 func (a *App) drawControls(g *gfx, ct rect) {
 	g.hline(ct.Left+1, ct.Top, ct.w()-2, colLine)
 
-	rowY := ct.Top + 18
+	rowY := ct.Top + 14
 	bw := int32(46)
-	bh := int32(38)
+	dispW := int32(150)
 	gap := int32(10)
+	if ct.w() < 620 {
+		// 双栏预览卡比较窄，换紧凑一套，别把按钮顶到卡片边
+		bw, dispW, gap = 42, 136, 8
+	}
+	bh := int32(38)
 
 	center := ct.Left + ct.w()/2
-	dispW := int32(150)
 
-	// 左侧三个
-	x := center - dispW/2 - gap - bw*3 - gap*2
-	btns := []struct {
-		id, label string
-	}{
+	// 卡片太窄时去掉首尾两个跳转键（下面那排「第一帧/最后一帧」还在，不丢功能）
+	left := []struct{ id, label string }{
 		{"first", "|◀"},
 		{"prevsec", "1s ◀"},
 		{"prevframe", "◀ 1f"},
 	}
-	for _, b := range btns {
+	right := []struct{ id, label string }{
+		{"nextframe", "1f ▶"},
+		{"nextsec", "1s ▶"},
+		{"last", "▶|"},
+	}
+	if ct.w() < 520 {
+		left = left[1:]
+		right = right[:2]
+	}
+
+	// 左侧
+	nb := int32(len(left))
+	x := center - dispW/2 - gap - (nb*(bw+6) + (nb-1)*gap)
+	for _, b := range left {
 		r := rect{x, rowY, x + bw + 6, rowY + bh}
 		a.addHit("nav:"+b.id, r, 1)
 		bg := uint32(colBtnBg)
@@ -340,14 +366,9 @@ func (a *App) drawControls(g *gfx, ct rect) {
 	cnt := fmt.Sprintf("第 %s / %s 帧", fmtNum(int(a.curAt*a.info.FPS)+1), fmtNum(int(a.info.Duration*a.info.FPS)))
 	g.text(cnt, tx, rowY + 20, dispW, 16, 11, 500, colMuted, 1)
 
-	// 右侧三个
+	// 右侧
 	x = center + dispW/2 + gap
-	btns2 := []struct{ id, label string }{
-		{"nextframe", "1f ▶"},
-		{"nextsec", "1s ▶"},
-		{"last", "▶|"},
-	}
-	for _, b := range btns2 {
+	for _, b := range right {
 		r := rect{x, rowY, x + bw + 6, rowY + bh}
 		a.addHit("nav:"+b.id, r, 1)
 		bg := uint32(colBtnBg)
@@ -362,7 +383,7 @@ func (a *App) drawControls(g *gfx, ct rect) {
 	}
 
 	// 第二行三个大按钮
-	ay := rowY + bh + 16
+	ay := rowY + bh + 14
 	aw := (ct.w() - 40 - 20) / 3
 	b1 := rect{ct.Left + 20, ay, ct.Left + 20 + aw, ay + 46}
 	a.addHit("jumpfirst", b1, 1)
@@ -380,7 +401,11 @@ func (a *App) drawControls(g *gfx, ct rect) {
 	g.text("最后一帧", b3.Left, b3.Top, b3.w(), b3.h(), 14, 600, 0x00e3d3c7, 1)
 
 	// 快捷键提示
-	hy := ay + 46 + 14
+	hy := ay + 46 + 12
+	if ct.w() < 470 {
+		// 预览卡太窄，这一行挤不下，干脆不画
+		return
+	}
 	hints := []string{"← / → 一帧", "Shift + ← / → 一秒", "Home / End 首尾", "C 截取"}
 	total := int32(0)
 	ws := make([]int32, len(hints))
@@ -391,10 +416,132 @@ func (a *App) drawControls(g *gfx, ct rect) {
 			total += 18
 		}
 	}
+	if total > ct.w()-40 {
+		total = 0
+		for i, h := range hints {
+			ws[i] = g.textW(h, 11, 500) + 8
+			total += ws[i]
+			if i > 0 {
+				total += 10
+			}
+		}
+		hx := ct.Left + (ct.w()-total)/2
+		for i, h := range hints {
+			g.text(h, hx, hy, ws[i], 18, 11, 500, colHint, 1)
+			hx += ws[i] + 10
+		}
+		return
+	}
 	hx := ct.Left + (ct.w()-total)/2
 	for i, h := range hints {
 		g.text(h, hx, hy, ws[i], 18, 11, 500, colHint, 1)
 		hx += ws[i] + 18
+	}
+}
+
+/* ---------------- 全片概览 ---------------- */
+
+// drawOverview 左下的缩略图带：整片按 8/12 段均匀取格，点一下跳过去
+func (a *App) drawOverview(g *gfx, L *layout) {
+	o := L.overview
+	if o.w() <= 0 || o.h() <= 60 {
+		return
+	}
+	g.roundRect(o.Left, o.Top, o.w(), o.h(), cardRad, colSurface, colLine, 1)
+
+	x0 := o.Left + gridPad
+	w := o.w() - gridPad*2
+	g.fill(x0, o.Top+17, 3, 13, colAccent)
+	g.text("全片概览", x0+10, o.Top+14, w-140, 20, 13, 700, colText, 0)
+	g.text("点击跳到该时间点", o.Right-gridPad-120, o.Top+14, 120, 20, 11, 500, colMuted, 2)
+
+	gap := int32(8)
+	cw := (w - gap*3) / 4
+	ch := cw * 9 / 16
+	if cw < 40 || ch < 30 {
+		return
+	}
+	// 卡片高就多排一行，8 段 / 12 段自适应，别留一大片空
+	bodyH := o.h() - 42 - 26
+	rows := (bodyH + gap) / (ch + gap)
+	if rows < 1 {
+		rows = 1
+	}
+	if rows > 3 {
+		rows = 3
+	}
+	n := rows * 4
+	a.ovN = n
+	gridW := cw*4 + gap*3
+	gridH := rows*ch + (rows-1)*gap
+	sx := x0 + (w-gridW)/2
+	y0 := o.Top + 42
+	// 卡片比内容高的时候把缩略图垂直居中，别全堆在上面
+	if slack := bodyH - gridH; slack > 0 {
+		y0 += slack / 2
+	}
+
+	nf := float64(n)
+	cur := int32(-1)
+	if a.info.Duration > 0 {
+		cur = int32(a.curAt / a.info.Duration * nf)
+		if cur >= n {
+			cur = n - 1
+		}
+	}
+
+	tcols, trows := int32(10), int32(6)
+	cellW, cellH := int32(0), int32(0)
+	if a.sheetOK && a.sheet != nil && a.sheet.W > 0 {
+		cellW, cellH = a.sheet.W/tcols, a.sheet.H/trows
+	}
+
+	for i := int32(0); i < n; i++ {
+		cx := sx + (i%4)*(cw+gap)
+		cy := y0 + (i/4)*(ch+gap)
+		id := fmt.Sprintf("ov:%d", i)
+		a.addHit(id, rect{cx, cy, cx + cw, cy + ch}, 1)
+
+		bord := uint32(colLine)
+		if a.hover == id {
+			bord = 0x006e5533
+		}
+		if i == cur {
+			bord = colAccent
+		}
+		g.roundRect(cx, cy, cw, ch, 6, colCard, bord, 1)
+
+		// 从缩略图拼图里取最近的格子，不额外解码
+		if cellW > 0 {
+			idx := int32((float64(i) + 0.5) * float64(tcols*trows) / nf)
+			if idx >= tcols*trows {
+				idx = tcols*trows - 1
+			}
+			sxc := (idx % tcols) * cellW
+			syc := (idx / tcols) * cellH
+			g.fill(cx+2, cy+2, cw-4, ch-4, colBlack)
+			a.sheet.blitPart(g.hdc, sxc, syc, cellW, cellH, g.px(cx+2), g.px(cy+2), g.px(cw-4), g.px(ch-4))
+		} else {
+			g.text("…", cx, cy, cw, ch, 12, 500, colHint, 1)
+		}
+
+		// 每格左下角标时间
+		t := a.info.Duration * (float64(i) + 0.5) / nf
+		lab := fmtTime(t)
+		lw := g.textW(lab, 10, 500) + 12
+		ly := cy + ch - 20
+		g.roundRect(cx+4, ly, lw, 16, 8, 0x00160d08, 0, 0)
+		g.text(lab, cx+4, ly, lw, 16, 10, 500, 0x00d8c9bb, 1)
+	}
+
+	// 底部一行：有没有缩略图、覆盖了几段
+	if o.h() >= 210 {
+		note := "缩略图来自预解析缓存，换片会自动重建"
+		c := uint32(colHint)
+		if !a.sheetOK {
+			note = "缩略图还没生成好，稍等几秒"
+		}
+		g.text(note, x0, o.Bottom-32, w, 18, 11, 500, c, 0)
 	}
 }
 
@@ -456,6 +603,13 @@ func (a *App) addHit(id string, r rect, cur int32) {
 	if a.hitOY != 0 {
 		r.Top += a.hitOY
 		r.Bottom += a.hitOY
+	}
+	// 网格里的卡片滚出视口后仍会算命中区，必须裁掉，否则会盖到上面的按钮
+	if a.hitClipOn {
+		r = r.intersect(a.hitClip)
+		if r.w() <= 0 || r.h() <= 0 {
+			return
+		}
 	}
 	a.hits = append(a.hits, hit{ID: id, R: r, Cur: cur})
 }

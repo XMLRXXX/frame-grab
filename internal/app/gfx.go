@@ -362,6 +362,14 @@ func (b *bitmap) blit(dst uintptr, dx, dy, dw, dh int32) {
 		b.dc, 0, 0, uintptr(b.W), uintptr(b.H), srccopy|captureBlt)
 }
 
+// blit1to1 原尺寸贴图，不拉伸；缩略图缓存在滚动时走这条，比 StretchBlt 快一个量级
+func (b *bitmap) blit1to1(dst uintptr, dx, dy int32) {
+	if b == nil || b.dc == 0 {
+		return
+	}
+	pBitBlt.Call(dst, uintptr(dx), uintptr(dy), uintptr(b.W), uintptr(b.H), b.dc, 0, 0, srccopy)
+}
+
 // blitPart 只贴位图的一块（用于缩略图带取格子）
 func (b *bitmap) blitPart(dst uintptr, sx, sy, sw, sh, dx, dy, dw, dh int32) {
 	if b == nil || b.dc == 0 {

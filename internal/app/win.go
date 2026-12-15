@@ -185,6 +185,23 @@ func (r rect) in(x, y int32) bool {
 	return x >= r.Left && x < r.Right && y >= r.Top && y < r.Bottom
 }
 
+// intersect 取交集，用来把命中区裁到可见视口里
+func (r rect) intersect(o rect) rect {
+	if o.Left > r.Left {
+		r.Left = o.Left
+	}
+	if o.Top > r.Top {
+		r.Top = o.Top
+	}
+	if o.Right < r.Right {
+		r.Right = o.Right
+	}
+	if o.Bottom < r.Bottom {
+		r.Bottom = o.Bottom
+	}
+	return r
+}
+
 type wndClassEx struct {
 	Size       uint32
 	Style      uint32

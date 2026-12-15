@@ -36,8 +36,10 @@ const (
 	rowH      = 40
 	chipH     = 28
 	appbarH   = 30
-	timelineH = 56
-	ctrlH     = 176
+	timelineH = 44
+	ctrlH     = 160
+	cardTopH  = 44  // 视频卡顶条
+	twoColMin = 820 // 左栏至少这么宽才拆双栏
 )
 
 func lerpColor(a, b uint32, t float64) uint32 {

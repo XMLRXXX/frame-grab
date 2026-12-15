@@ -39,6 +39,24 @@ type Frame struct {
 	Raw  []byte
 	Ext  string
 	Sel  bool
+
+	// 网格缩略图缓存：尺寸变了才重缩，滚动时直接 1:1 贴，避免每帧 StretchBlt 大图
+	Thumb          *bitmap
+	ThumbW, ThumbH int32
+}
+
+// free 释放这一帧占用的位图（原图 + 缩略图缓存）
+func (f *Frame) free() {
+	if f == nil {
+		return
+	}
+	if f.Thumb != nil {
+		f.Thumb.free()
+		f.Thumb = nil
+	}
+	if f.Img != nil {
+		f.Img.free()
+	}
 }
 
 type QueueItem struct {
@@ -119,6 +137,8 @@ type App struct {
 	scroll   int32
 	scrollMax int32
 	hitOY    int32 // 生成命中区时的纵向滚动偏移，必须与绘制用的 g.oy 一致
+	hitClip    rect // 命中区裁剪框（网格视口），防止滚出视口的卡片盖住头部按钮
+	hitClipOn  bool
 	drawN    int32
 	caret    int32
 	focus    string
@@ -145,6 +165,7 @@ type App struct {
 	pendingOpen string
 
 	// 视图
+	ovN        int32 // 概览带当前分了几段，点击换算时间要用
 	tab        string
 	gridScroll int32
 	gridMax    int32
@@ -354,6 +375,13 @@ func Run(version string, args []string) {
 			a.loadSync(files[0])
 		}
 		a.W, a.H = a.s(designW), a.s(designH)
+		// 自动化验证用：FG_LOGICAL 指定的逻辑尺寸优先，方便截小窗口
+		if v := os.Getenv("FG_LOGICAL"); v != "" {
+			var fw, fh int
+			if _, err := fmt.Sscanf(v, "%dx%d", &fw, &fh); err == nil && fw >= 800 && fh >= 500 {
+				a.W, a.H = a.s(int32(fw)), a.s(int32(fh))
+			}
+		}
 		if a.buf != nil {
 			a.buf.free()
 		}

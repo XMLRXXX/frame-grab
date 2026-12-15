@@ -8,20 +8,39 @@ import (
 )
 
 const (
-	cardW    = 172
-	cardImgH = 96
 	cardInfoH = 32
-	cardGap  = 14
-	gridPad  = 22
+	cardGap   = 14
+	gridPad   = 22
+	cardMinW  = 148 // 卡片最窄这么多，再窄就少排一列
 )
+
+// cardMetrics 按可用宽度算列数和卡片尺寸，窗口变宽就多排一列
+func cardMetrics(w int32) (cw, ch, cols int32) {
+	cols = (w + cardGap) / (cardMinW + cardGap)
+	if cols < 2 {
+		cols = 2
+	}
+	if cols > 8 {
+		cols = 8
+	}
+	cw = (w+cardGap)/cols - cardGap
+	ch = cw * 9 / 16
+	if ch < 48 {
+		ch = 48
+	}
+	return
+}
 
 func (a *App) drawResults(g *gfx, L *layout) {
 	r := L.results
+	if r.w() <= 40 || r.h() <= 40 {
+		return
+	}
 	g.roundRect(r.Left, r.Top, r.w(), r.h(), cardRad, colSurface, colLine, 1)
 
-	x0 := r.Left + gridPad
-	w := r.w() - gridPad*2
-	y := r.Top + 16
+	x0 := L.resultHead.Left
+	w := L.resultHead.w()
+	y := L.resultHead.Top
 
 	// 页签
 	t1 := fmt.Sprintf("你的帧 (%d)", len(a.snap))
@@ -48,10 +67,9 @@ func (a *App) drawResults(g *gfx, L *layout) {
 		g.fill(x0+tw1+12, y+28, g.textW(t2, 14, 700), 2, colAccent)
 	}
 
-	// 右侧操作
-	bw := int32(0)
-	bh := int32(30)
-	by := y + 2
+	// 第二行：操作按钮，从右往左排
+	bh := L.resultActs.h()
+	by := L.resultActs.Top
 	acts := []struct{ id, label string }{}
 	if a.tab == "queue" {
 		acts = []struct{ id, label string }{
@@ -62,12 +80,23 @@ func (a *App) drawResults(g *gfx, L *layout) {
 			{"selall", "全选"}, {"selnone", "取消全选"}, {"clearall", "清空全部"}, {"folder", "导出到文件夹"}, {"zip", "下载选中 (ZIP)"},
 		}
 	}
-	// 从右往左排
-	disabled := a.tab == "frames" && len(a.snap) == 0
-	var widths []int32
-	for _, it := range acts {
-		widths = append(widths, g.textW(it.label, 12, 600)+28)
+	// 窄卡片里按钮会顶到边，字号缩一档
+	fz := int32(12)
+	if w < 380 {
+		fz = 11
 	}
+	disabled := a.tab == "frames" && len(a.snap) == 0
+	widths := make([]int32, len(acts))
+	total := int32(0)
+	for i, it := range acts {
+		widths[i] = g.textW(it.label, fz, 600) + 16
+		total += widths[i]
+	}
+	gapB := int32(8)
+	if total+gapB*int32(len(acts)-1) > w {
+		gapB = 4
+	}
+
 	bx := x0 + w
 	for i := len(acts) - 1; i >= 0; i-- {
 		bx -= widths[i]
@@ -94,19 +123,16 @@ func (a *App) drawResults(g *gfx, L *layout) {
 			tc = colText
 		}
 		g.roundRect(rr.Left, rr.Top, rr.w(), rr.h(), 8, bg, bord, 1)
-		g.text(acts[i].label, rr.Left, rr.Top, rr.w(), rr.h(), 12, 600, tc, 1)
-		bx -= 8
+		g.text(acts[i].label, rr.Left, rr.Top, rr.w(), rr.h(), fz, 600, tc, 1)
+		bx -= gapB
 	}
 
-	gridTop := y + 44
-	gridH := r.Bottom - 16 - gridTop
-	_ = bw
-
+	gd := L.resultGrid
 	if a.tab == "queue" {
-		a.drawQueue(g, x0, gridTop, w, gridH)
+		a.drawQueue(g, gd.Left, gd.Top, gd.w(), gd.h())
 		return
 	}
-	a.drawFrameGrid(g, x0, gridTop, w, gridH)
+	a.drawFrameGrid(g, gd.Left, gd.Top, gd.w(), gd.h())
 }
 
 func (a *App) drawFrameGrid(g *gfx, x0, y0, w, h int32) {
@@ -116,14 +142,13 @@ func (a *App) drawFrameGrid(g *gfx, x0, y0, w, h int32) {
 	if len(a.snap) == 0 {
 		g.text("还没有截取任何帧", x0, y0, w, h/2, 13, 500, 0x005c5045, 1)
 		g.text("用「截取此帧」或右侧的「批量添加帧」开始", x0, y0+24, w, h/2, 12, 500, 0x004a4038, 1)
+		a.gridMax = 0
 		return
 	}
-	cols := int32((w + cardGap) / (cardW + cardGap))
-	if cols < 2 {
-		cols = 2
-	}
+	cw, ch, cols := cardMetrics(w)
+	rowH := ch + cardInfoH + cardGap
 	rows := (int32(len(a.snap)) + cols - 1) / cols
-	contentH := rows*(cardImgH+cardInfoH+cardGap) - cardGap
+	contentH := rows*rowH - cardGap
 	a.gridMax = contentH - h
 	if a.gridMax < 0 {
 		a.gridMax = 0
@@ -139,7 +164,6 @@ func (a *App) drawFrameGrid(g *gfx, x0, y0, w, h int32) {
 	cr := g.rc(x0-2, y0-2, w+4, h+4)
 	pIntersectClip.Call(g.hdc, uintptr(cr.Left), uintptr(cr.Top), uintptr(cr.Right), uintptr(cr.Bottom))
 
-	rowH := int32(cardImgH + cardInfoH + cardGap)
 	startRow := a.gridScroll / rowH
 	endRow := (a.gridScroll + h) / rowH
 	if startRow < 0 {
@@ -149,6 +173,8 @@ func (a *App) drawFrameGrid(g *gfx, x0, y0, w, h int32) {
 		endRow = rows - 1
 	}
 
+	a.hitClip = rect{x0, y0, x0 + w, y0 + h}
+	a.hitClipOn = true
 	for row := startRow; row <= endRow; row++ {
 		for c := int32(0); c < cols; c++ {
 			idx := int(row*cols + c)
@@ -156,11 +182,12 @@ func (a *App) drawFrameGrid(g *gfx, x0, y0, w, h int32) {
 				break
 			}
 			f := a.snap[idx]
-			cx := x0 + c*(cardW+cardGap)
+			cx := x0 + c*(cw+cardGap)
 			cy := y0 + row*rowH - a.gridScroll
-			a.drawFrameCard(g, f, idx, cx, cy)
+			a.drawFrameCard(g, f, idx, cx, cy, cw, ch)
 		}
 	}
+	a.hitClipOn = false
 	pRestoreDC.Call(g.hdc, dcSave)
 
 	// 滚动条：6px 的细条，命中区放宽到 14px 才好抓
@@ -182,12 +209,12 @@ func (a *App) drawFrameGrid(g *gfx, x0, y0, w, h int32) {
 	}
 }
 
-func (a *App) drawFrameCard(g *gfx, f *Frame, idx int, x, y int32) {
+func (a *App) drawFrameCard(g *gfx, f *Frame, idx int, x, y, cw, ch int32) {
 	id := "frame:" + strconv.Itoa(idx)
-	a.addHit(id+"#i", rect{x, y, x + cardW, y + cardImgH}, 1)
-	a.addHit(id+"#sel", rect{x + 8, y + cardImgH + 6, x + 30, y + cardImgH + 28}, 1)
-	a.addHit(id+"#dl", rect{x + cardW - 68, y + cardImgH + 6, x + cardW - 44, y + cardImgH + 28}, 1)
-	a.addHit(id+"#del", rect{x + cardW - 38, y + cardImgH + 6, x + cardW - 12, y + cardImgH + 28}, 1)
+	a.addHit(id+"#i", rect{x, y, x + cw, y + ch}, 1)
+	a.addHit(id+"#sel", rect{x + 8, y + ch + 6, x + 30, y + ch + 28}, 1)
+	a.addHit(id+"#dl", rect{x + cw - 68, y + ch + 6, x + cw - 44, y + ch + 28}, 1)
+	a.addHit(id+"#del", rect{x + cw - 38, y + ch + 6, x + cw - 12, y + ch + 28}, 1)
 
 	bord := uint32(colLine)
 	if f.Sel {
@@ -195,25 +222,37 @@ func (a *App) drawFrameCard(g *gfx, f *Frame, idx int, x, y int32) {
 	} else if a.hover == id+"#i" {
 		bord = uint32(0x006e5533)
 	}
-	g.roundRect(x, y, cardW, cardImgH+cardInfoH, 12, colCard, bord, 1)
+	g.roundRect(x, y, cw, ch+cardInfoH, 12, colCard, bord, 1)
 
-	// 图
+	// 图：缩略图缓存，同尺寸只缩一次；滚动时走 1:1 贴图，不再每帧拉伸大图
 	if f.Img != nil {
 		pic := f.Img
-		sc := float64(cardW-2) / float64(pic.W)
-		if float64(pic.H)*sc > float64(cardImgH) {
-			sc = float64(cardImgH) / float64(pic.H)
+		sc := float64(cw-2) / float64(pic.W)
+		if float64(pic.H)*sc > float64(ch) {
+			sc = float64(ch) / float64(pic.H)
 		}
 		dw := int32(float64(pic.W) * sc)
 		dh := int32(float64(pic.H) * sc)
-		dx := x + (cardW-dw)/2
-		dy := y + (cardImgH-dh)/2
-		pic.blit(g.hdc, g.px(dx), g.px(dy+0), g.px(dw), g.px(dh))
+		dx := x + (cw-dw)/2
+		dy := y + (ch-dh)/2
+		if f.Thumb == nil || f.ThumbW != dw || f.ThumbH != dh {
+			if f.Thumb != nil {
+				f.Thumb.free()
+				f.Thumb = nil
+			}
+			if t := newBitmap(g.px(dw), g.px(dh)); t != nil {
+				pic.blit(t.dc, 0, 0, t.W, t.H)
+				f.Thumb, f.ThumbW, f.ThumbH = t, dw, dh
+			}
+		}
+		if f.Thumb != nil {
+			f.Thumb.blit1to1(g.hdc, g.px(dx), g.px(dy))
+		}
 	}
 
 	// 悬停时右上角操作
 	if a.hover == id+"#i" {
-		btn1 := rect{x + cardW - 34, y + 6, x + cardW - 8, y + 32}
+		btn1 := rect{x + cw - 34, y + 6, x + cw - 8, y + 32}
 		g.roundRect(btn1.Left, btn1.Top, btn1.w(), btn1.h(), 7, 0x001e1208, colLine, 1)
 		g.text("↓", btn1.Left, btn1.Top, btn1.w(), btn1.h(), 12, 700, colText, 1)
 		btn2 := rect{x + 8, y + 6, x + 34, y + 32}
@@ -223,7 +262,7 @@ func (a *App) drawFrameCard(g *gfx, f *Frame, idx int, x, y int32) {
 
 	// 勾选
 	cbx := x + 10
-	cby := y + cardImgH + 8
+	cby := y + ch + 8
 	if f.Sel {
 		g.roundRect(cbx, cby, 16, 16, 4, colAccent, 0, 0)
 		g.text("✓", cbx, cby, 16, 16, 11, 700, colInk, 1)
@@ -234,11 +273,13 @@ func (a *App) drawFrameCard(g *gfx, f *Frame, idx int, x, y int32) {
 	// 帧号
 	numTxt := "#" + strconv.Itoa(f.Num)
 	nw := g.textW(numTxt, 11, 700) + 12
-	g.roundRect(x+34, y+cardImgH+9, nw, 16, 4, 0x002e2117, 0, 0)
-	g.text(numTxt, x+34, y+cardImgH+9, nw, 16, 11, 700, 0x00fff38f, 1)
+	g.roundRect(x+34, y+ch+9, nw, 16, 4, 0x002e2117, 0, 0)
+	g.text(numTxt, x+34, y+ch+9, nw, 16, 11, 700, 0x00fff38f, 1)
 
-	// 时间
-	g.text(fmtTime(f.Time), x+cardW-108, y+cardImgH+9, 68, 16, 11, 500, 0x0098806f, 2)
+	// 时间：卡片够宽才写，不然会跟帧号打架
+	if cw >= 160 {
+		g.text(fmtTime(f.Time), x+cw-78, y+ch+9, 66, 16, 10, 500, 0x0098806f, 2)
+	}
 }
 
 func (a *App) drawQueue(g *gfx, x0, y0, w, h int32) {
@@ -259,7 +300,7 @@ func (a *App) drawQueue(g *gfx, x0, y0, w, h int32) {
 			bord = 0x008c6a1a
 		}
 		g.roundRect(x0, y, w, 46, 10, colSurface2, bord, 1)
-		g.text(q.Name, x0+14, y, w-240, 46, 13, 600, colText, 0)
+		g.text(q.Name, x0+14, y, w-190, 46, 13, 600, colText, 0)
 		st := "等待"
 		sc := uint32(colMuted)
 		switch q.State {
@@ -276,7 +317,7 @@ func (a *App) drawQueue(g *gfx, x0, y0, w, h int32) {
 		if q.Msg != "" && q.State != "done" {
 			st = q.Msg
 		}
-		g.text(st, x0+w-190, y, 176, 46, 11, 500, sc, 2)
+		g.text(st, x0+w-176, y, 162, 46, 11, 500, sc, 2)
 		y += 52
 	}
 }
