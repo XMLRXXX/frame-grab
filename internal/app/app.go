@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -20,7 +21,7 @@ import (
 )
 
 const appTitle = "FrameGrab 视频抽帧"
-const winClass = "FrameGrabNativeWnd"
+var winClass = "FrameGrabNativeWnd"
 
 var appVersion = "dev"
 
@@ -127,6 +128,7 @@ type App struct {
 	// 自动演练：正常消息循环里跑一段交互再截图
 	livePath string
 	tickN    int
+	picking  bool
 	pendingOpen string
 
 	// 视图
@@ -163,8 +165,14 @@ type frameRes struct {
 /* ---------------- 入口 ---------------- */
 
 func Run(version string, args []string) {
+	// 窗口、定时器、消息循环必须在同一个 OS 线程上，Go 默认会把 goroutine
+	// 在系统线程之间搬，一旦搬走 GetMessage 就等在另一个空队列上，窗口永远收不到消息。
+	runtime.LockOSThread()
 
 	appVersion = version
+	if strings.Contains(version, "-") {
+		winClass = "FrameGrabNativeWnd_" + version
+	}
 	logf("run() enter, args=%v", args)
 
 	setDpiAware()
@@ -433,7 +441,11 @@ func dpiOf(hwnd uintptr) uint32 {
 /* ---------------- 单实例 ---------------- */
 
 func singleInstance() bool {
-	name := utf16p("Local\\FrameGrab_SingleInstance_9C1")
+	lockName := "Local\\FrameGrab_SingleInstance_9C1"
+	if strings.Contains(appVersion, "-") {
+		lockName += "_" + appVersion
+	}
+	name := utf16p(lockName)
 	h, _, err := pCreateMutexW.Call(0, 0, uintptr(unsafe.Pointer(name)))
 	if h == 0 {
 		return true

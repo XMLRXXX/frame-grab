@@ -21,6 +21,14 @@ const (
 
 // pickVideo 弹选择文件框。multi=true 时支持多选并加入队列。
 func (a *App) pickVideo(multi bool) {
+	if a.picking {
+		// 系统文件框是模态的，它跑自己的消息循环；手抖双击或连点会在这里重入，
+		// 第二次调用拿不到对话框句柄，表现出来就是"点了没反应"。
+		return
+	}
+	a.picking = true
+	defer func() { a.picking = false }()
+
 	buf := make([]uint16, 64*1024)
 	flags := uint32(ofnExplorer | ofnFileMust | ofnPathMust | ofnNoChange)
 	if multi {
