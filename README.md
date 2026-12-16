@@ -13,9 +13,9 @@
   <p><a href="https://github.com/XMLRXXX/frame-grab/releases/latest/download/FrameGrab.exe"><b>下载最新版 FrameGrab.exe</b></a></p>
 </div>
 
-> **TinyTools 系列**：[FrameToolbox 本地工具箱](https://github.com/XMLRXXX/frame-toolbox) · [FrameGrab 视频抽帧](https://github.com/XMLRXXX/frame-grab) · [ChatClean 对话清洗](https://github.com/XMLRXXX/chat-clean) · [PhoneRemote 手机遥控](https://github.com/XMLRXXX/phone-remote) · [旧版存档](https://github.com/XMLRXXX/XMLRXXX)
+> **TinyTools 系列**：[MusicSorter 歌单整理](https://github.com/XMLRXXX/music-playlist-sorter) · [FrameToolbox 本地工具箱](https://github.com/XMLRXXX/frame-toolbox) · [FrameGrab 视频抽帧](https://github.com/XMLRXXX/frame-grab) · [ChatClean 对话清洗](https://github.com/XMLRXXX/chat-clean) · [PhoneRemote 手机遥控](https://github.com/XMLRXXX/phone-remote) · [旧版存档](https://github.com/XMLRXXX/XMLRXXX)
 
-Windows 单文件 exe，约 92MB（里面塞了一份 ffmpeg，见下面「内置 ffmpeg」）。双击就能用，不装运行库、不装浏览器内核。
+Windows 单文件 exe，约 92MB（已内置视频处理组件，第一次用到时会自动释放到本机）。双击就能用，不装运行库、不装浏览器内核。
 
 <img src="docs/screenshot.png" alt="主界面">
 
@@ -102,51 +102,6 @@ FrameGrab.exe --zip   "D:\video.mp4" "D:\输出目录"
 **图片存哪了。**
 第一次导出会弹文件夹选择框，选过之后这一轮都存同一个目录。
 
-## 自己编译
-
-先把 ffmpeg 拉下来（87MB，仓库里不带）：
-
-```bash
-bash tools/fetch-ffmpeg.sh                                       # Linux / macOS
-powershell -ExecutionPolicy Bypass -File tools\fetch-ffmpeg.ps1   # Windows
-```
-
-再编译：
-
-```bash
-goversioninfo -64 -o cmd/framegrab/rsrc_windows_amd64.syso \
-  -icon build/icon.ico -manifest build/app.manifest build/versioninfo.json
-
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
-  go build -trimpath -ldflags "-H=windowsgui -X main.version=$(cat VERSION)" \
-  -o FrameGrab.exe ./cmd/framegrab
-```
-
-Windows 上直接双击 `build.bat` 也行，版本号从 `VERSION` 读，上面两步它都做了。
-`rsrc_windows_amd64.syso` 必须放在 `cmd/framegrab/` 里——Go 只自动链接**包目录**下的 `.syso`。
-
-**不要加 `-s -w`**。剥符号表的 Go 程序内含大段嵌入资源，很容易被国产杀软按「代码混淆器 / 加壳」判掉，火绒实测会直接删除文件。
-
-`-H=windowsgui` 是为了不弹黑窗口，出错时改用系统弹窗。
-
-代码结构：
-
-```
-cmd/framegrab/        入口
-internal/app/         Win32 窗口、GDI 绘制、布局、交互、业务
-internal/ffmpeg/      内嵌 ffmpeg 的释放与调用
-web/                  WebView2 时代的旧前端，1.7.0 起不再编译进 exe
-```
-
-## 内置 ffmpeg
-
-`internal/ffmpeg/bin/ffmpeg.exe` 是 [GyanD/codexffmpeg](https://github.com/GyanD/codexffmpeg) 的 7.1 essentials 静态版（GPLv3 构建），
-编译时用 `go:embed` 打进 exe，第一次用到时才释放到 `%LOCALAPPDATA%\TinyTools\FrameGrab\ffmpeg-7.1.exe`，之后复用。
-
-- 它只被用来做三件事：`ffmpeg -i 文件` 读时长和编码；`ffmpeg -ss 秒 -i 文件 -frames:v 1` 取一帧；一次拼出时间轴上的缩略图带。
-- 想换成自己的 ffmpeg：把同名的 exe 丢进 `internal/ffmpeg/bin/` 再编译即可，参数是标准 ffmpeg 语法。
-- 体积代价：exe 约 92MB。介意可以删掉那个 exe 重新编译，程序会提示「安装包不完整」。
-
 ## 已知限制
 
 - **原始分辨率上限 4096 宽**：8K 素材会被缩到 4096。
@@ -163,6 +118,10 @@ git checkout webview-final
 ```
 
 Release 页里 1.6.x 的 exe 也一直留着。
+
+## 开发与构建
+
+自己编译、代码结构、内置 ffmpeg 的存放与替换整理在 [docs/DEV.md](docs/DEV.md)。
 
 ## 更新日志
 
