@@ -8,6 +8,7 @@
     <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D6" alt="platform">
     <a href="LICENSE"><img src="https://img.shields.io/github/license/XMLRXXX/frame-grab?label=license" alt="license"></a>
     <img src="https://img.shields.io/badge/Go-1.23-00ADD8?logo=go&logoColor=white" alt="Go 1.23">
+    <a href="https://github.com/XMLRXXX/frame-grab/actions/workflows/ci.yml"><img src="https://github.com/XMLRXXX/frame-grab/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   </p>
   <p><a href="https://github.com/XMLRXXX/frame-grab/releases/latest/download/FrameGrab.exe"><b>下载最新版 FrameGrab.exe</b></a></p>
 </div>
