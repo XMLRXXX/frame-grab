@@ -1,15 +1,20 @@
-# FrameGrab 视频抽帧
+<div align="center">
+  <img src="build/icon.png" width="112" alt="FrameGrab 图标">
+  <h1>FrameGrab 视频抽帧</h1>
+  <p>把视频拆成一帧一帧的图片，不糊、不带进度条、不用手动暂停。一次能排一批视频，跑完各自打一个 ZIP。</p>
+  <p>
+    <a href="https://github.com/XMLRXXX/frame-grab/releases/latest"><img src="https://img.shields.io/github/v/release/XMLRXXX/frame-grab?label=release" alt="release"></a>
+    <a href="https://github.com/XMLRXXX/frame-grab/releases"><img src="https://img.shields.io/github/downloads/XMLRXXX/frame-grab/total?label=downloads" alt="downloads"></a>
+    <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D6" alt="platform">
+    <a href="LICENSE"><img src="https://img.shields.io/github/license/XMLRXXX/frame-grab?label=license" alt="license"></a>
+    <img src="https://img.shields.io/badge/Go-1.23-00ADD8?logo=go&logoColor=white" alt="Go 1.23">
+  </p>
+  <p><a href="https://github.com/XMLRXXX/frame-grab/releases/latest/download/FrameGrab.exe"><b>下载最新版 FrameGrab.exe</b></a></p>
+</div>
 
-把视频拆成一帧一帧的图片，不糊、不带进度条、不用手动暂停。一次能排一批视频，跑完各自打一个 ZIP。
+> **TinyTools 系列**：[FrameToolbox 本地工具箱](https://github.com/XMLRXXX/frame-toolbox) · [FrameGrab 视频抽帧](https://github.com/XMLRXXX/frame-grab) · [ChatClean 对话清洗](https://github.com/XMLRXXX/chat-clean) · [PhoneRemote 手机遥控](https://github.com/XMLRXXX/phone-remote) · [旧版存档](https://github.com/XMLRXXX/XMLRXXX)
 
 Windows 单文件 exe，约 92MB（里面塞了一份 ffmpeg，见下面「内置 ffmpeg」）。双击就能用，不装运行库、不装浏览器内核。
-
-[![release](https://img.shields.io/github/v/release/XMLRXXX/frame-grab?label=release)](https://github.com/XMLRXXX/frame-grab/releases/latest)
-[![downloads](https://img.shields.io/github/downloads/XMLRXXX/frame-grab/total?label=downloads)](https://github.com/XMLRXXX/frame-grab/releases)
-[![platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D6)](https://github.com/XMLRXXX/frame-grab/releases/latest)
-[![license](https://img.shields.io/github/license/XMLRXXX/frame-grab?label=license)](LICENSE)
-
-> 同系列：[ChatClean 对话清洗](https://github.com/XMLRXXX/chat-clean) · [PhoneRemote 手机遥控](https://github.com/XMLRXXX/phone-remote)
 
 <img src="docs/screenshot.png" alt="主界面">
 
@@ -161,6 +166,10 @@ Release 页里 1.6.x 的 exe 也一直留着。
 ## 更新日志
 
 每个版本改了什么见 [CHANGELOG.md](CHANGELOG.md)，历史版本与下载在 [Releases](https://github.com/XMLRXXX/frame-grab/releases)。
+
+## 参与贡献
+
+欢迎提 Issue 或 PR，提交前请看 [CONTRIBUTING.md](CONTRIBUTING.md)；遇到安全问题请按 [SECURITY.md](SECURITY.md) 私下反馈。
 
 ## License
 
