@@ -13,6 +13,13 @@ Windows 单文件 exe，约 92MB（里面塞了一份 ffmpeg，见下面「内�
 
 <img src="docs/screenshot.png" alt="主界面">
 
+## 组成与引用
+
+- **自身实现**：视频抽帧界面与逻辑（逐帧定位、批量抽帧、时间轴打点、结果网格与 ZIP 导出、队列），以及内置 FFmpeg 的释放与调用。
+- **被同系列引用**：[FrameToolbox](https://github.com/XMLRXXX/frame-toolbox) 从本仓库 v1.11.1 拆出，沿用「视频抽帧」页、窗口外壳与构建方式（详见 FrameToolbox 仓库的「组成与引用」）。
+- **引用的其他同系列代码**：无。本仓库不引用 FrameToolbox / ChatClean / PhoneRemote 的代码，同系列仅 README 互链。
+- **第三方组件**：内置 FFmpeg 7.1（GyanD/codexffmpeg essentials，GPLv3，独立进程调用、未修改源码）；Go 依赖 `golang.org/x/image`；其余为 Go 标准库与 Windows 系统 API。
+
 ## 为什么另做一个
 
 系统截图只能存正在看的那一帧，还带着播放器边框。要一批干净的图——教程封面、每 3 秒一帧做对比、按段落配文稿——就得一帧一帧拖进度条，十张图能耗半小时。
