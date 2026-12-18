@@ -47,3 +47,10 @@ web/                  WebView2 时代的旧前端，1.7.0 起不再编译进 exe
 - 想换成自己的 ffmpeg：把同名的 exe 丢进 `internal/ffmpeg/bin/` 再编译即可，参数是标准 ffmpeg 语法。
 - 体积代价：exe 约 92MB。介意可以删掉那个 exe 重新编译，程序会提示「安装包不完整」。
 
+## 组成与引用
+
+- **自身实现**：视频抽帧界面与逻辑（逐帧定位、批量抽帧、时间轴打点、结果网格与 ZIP 导出、队列），以及内置 FFmpeg 的释放与调用。
+- **被同系列引用**：[FrameToolbox](https://github.com/XMLRXXX/frame-toolbox) 从本仓库 v1.11.1 拆出，沿用「视频抽帧」页、窗口外壳与构建方式（详见 FrameToolbox 仓库 docs/DEV.md 的「组成与引用」）。
+- **引用的其他同系列代码**：无。本仓库不引用 FrameToolbox / ChatClean / PhoneRemote 的代码，同系列仅 README 互链。
+- **第三方组件**：内置 FFmpeg 7.1（GyanD/codexffmpeg essentials，GPLv3，独立进程调用、未修改源码）；Go 依赖 `golang.org/x/image`；其余为 Go 标准库与 Windows 系统 API。
+
