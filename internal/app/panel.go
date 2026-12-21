@@ -18,16 +18,25 @@ func (a *App) drawPanel(g *gfx, L *layout) {
 
 	x0 := p.Left + 22
 	w := p.w() - 44
-	y := p.Top + 22
+	// 紧凑节奏：最小窗口 1180×860 时右栏只有 764px 高，必须把上方控件的行距收紧，
+	// 才能给「媒体信息」卡留出完整四行的位置；默认 940 高窗口保持原布局。
+	compact := ph < 820
+	topGap, titleAdv, lblAdv := int32(22), int32(30), int32(20)
+	chipAdv, rowGap, inputGap, rangeAdv := int32(34), int32(4), int32(12), int32(78)
+	if compact {
+		topGap, titleAdv, lblAdv = 16, 26, 18
+		chipAdv, rowGap, inputGap, rangeAdv = 32, 2, 10, 76
+	}
+	y := p.Top + topGap
 
 	// 标题 1
 	g.fill(x0, y+3, 3, 13, colAccent)
 	g.text("提取多帧", x0+10, y, w-10, 20, 15, 700, colText, 0)
-	y += 30
+	y += titleAdv
 
 	// 取帧方式
 	a.panelLabel(g, "取帧方式", x0, y, w)
-	y += 20
+	y += lblAdv
 
 	modes := []struct{ id, label string }{
 		{"sec", "每 N 秒"},
@@ -41,12 +50,12 @@ func (a *App) drawPanel(g *gfx, L *layout) {
 		cw := g.textW(m.label, 12, 500) + 28
 		if cx > x0 && cx+cw > x0+w {
 			cx = x0
-			y += 34
+			y += chipAdv
 		}
 		a.chip(g, "mode:"+m.id, m.label, cx, y, cw, a.mode == m.id)
 		cx += cw + 7
 	}
-	y += 34 + 4
+	y += chipAdv + rowGap
 
 	// 快捷秒数（仅每 N 秒）
 	if a.mode == "sec" {
@@ -63,7 +72,7 @@ func (a *App) drawPanel(g *gfx, L *layout) {
 			a.chip(g, "quick:"+q, label, qx, y, qw, a.modeVal == q)
 			qx += qw + 7
 		}
-		y += 34 + 4
+		y += chipAdv + rowGap
 	}
 
 	// 输入框 / 关键帧状态
@@ -82,7 +91,7 @@ func (a *App) drawPanel(g *gfx, L *layout) {
 		case "uniform":
 			a.panelLabel(g, "均分张数", x0, y, w)
 		}
-		y += 20
+		y += lblAdv
 		val := a.inputText()
 		in := rect{x0, y, x0 + w, y + inputH}
 		a.addHit("input", in, 2)
@@ -99,12 +108,12 @@ func (a *App) drawPanel(g *gfx, L *layout) {
 		if val == "" {
 			g.text(a.inputPlaceholder(), in.Left+11, in.Top, in.w()-22, in.h(), 13, 500, colHint, 0)
 		}
-		y += inputH + 12
+		y += inputH + inputGap
 	}
 
 	// 时间区间
 	a.rangeBlock(g, x0, y, w)
-	y += 78
+	y += rangeAdv
 
 	// 预计
 	if a.ready {
@@ -167,7 +176,7 @@ func (a *App) drawPanel(g *gfx, L *layout) {
 	y += 30
 
 	a.panelLabel(g, "格式", x0, y, w)
-	y += 20
+	y += lblAdv
 	fmts := []struct{ id, label string }{{"png", "PNG"}, {"jpg", "JPG"}, {"webp", "WebP"}}
 	var fx int32 = x0
 	for _, f := range fmts {
@@ -175,10 +184,10 @@ func (a *App) drawPanel(g *gfx, L *layout) {
 		a.chip(g, "fmt:"+f.id, f.label, fx, y, fw, a.format == f.id)
 		fx += fw + 7
 	}
-	y += 34 + 4
+	y += chipAdv + rowGap
 
 	a.panelLabel(g, "尺寸", x0, y, w)
-	y += 20
+	y += lblAdv
 	sizes := []string{"原始", "≤1920", "≤1280"}
 	var sxx int32 = x0
 	for i, s := range sizes {
@@ -186,10 +195,10 @@ func (a *App) drawPanel(g *gfx, L *layout) {
 		a.chip(g, "size:"+strconv.Itoa(i), s, sxx, y, sw, a.sizeSel == i)
 		sxx += sw + 7
 	}
-	y += 34 + 4
+	y += chipAdv + rowGap
 
 	a.panelLabel(g, "假设视频帧率", x0, y, w)
-	y += 20
+	y += lblAdv
 	fpss := []string{"30", "60", "24", "25"}
 	var pxx int32 = x0
 	for i, f := range fpss {
@@ -197,7 +206,7 @@ func (a *App) drawPanel(g *gfx, L *layout) {
 		a.chip(g, "fps:"+strconv.Itoa(i), f, pxx, y, fw, a.fpsSel == i)
 		pxx += fw + 7
 	}
-	y += 34
+	y += chipAdv
 
 	// 导出目录提示：直接落到视频同目录下的 xxx_frames
 	if a.ready {
@@ -487,9 +496,8 @@ func (a *App) rangeSlider(g *gfx, x, y, w int32) {
 	track := rect{x + 7, y + 9, x + w - 7, y + 17}
 	a.rangeTrack = track
 	if !a.ready || a.info.Duration <= 0 {
-		// 没开视频就画个空轨，别留个洞
-		g.roundRect(track.Left, track.Top, track.w(), 8, 4, colLine, 0, 0)
-		g.text("选一个视频才能设区间", x, y+9, w, 16, 11, 500, colHint, 1)
+		// 没开视频时只留一行居中提示：不要再画空轨，否则提示文字会压在轨道上
+		g.text("选一个视频才能设区间", x, y+4, w, 18, 11, 500, colHint, 1)
 		a.rangeTrack = rect{}
 		return
 	}
@@ -575,11 +583,12 @@ func (a *App) mediaBox(g *gfx, x, y, w, maxY int32) {
 	if len(rows) == 0 {
 		return
 	}
-	// 行高跟着可用高度收：窗口矮一点也要能塞下，别整块消失
+	// 行高跟着可用高度收：窗口矮一点也要能塞下，别整块消失。
+	// 最小窗口（1180×860）下可用高度约 76px，收到 12px 行高 + 22px 标题仍能完整显示四行。
 	rowH := int32(18)
-	head := int32(24)
-	pad := int32(7)
-	for rowH > 14 && y+head+int32(len(rows))*rowH+pad > maxY {
+	head := int32(22)
+	pad := int32(5)
+	for rowH > 12 && y+head+int32(len(rows))*rowH+pad > maxY {
 		rowH--
 	}
 	boxH := head + int32(len(rows))*rowH + pad
@@ -587,13 +596,17 @@ func (a *App) mediaBox(g *gfx, x, y, w, maxY int32) {
 		return
 	}
 	g.roundRect(x, y, w, boxH, 8, colSurface2, colLine, 1)
-	g.fill(x+12, y+9, 3, 10, colAccent)
-	g.text("媒体信息", x+20, y+6, w-32, 15, 11, 700, colText, 0)
+	g.fill(x+12, y+8, 3, 10, colAccent)
+	g.text("媒体信息", x+20, y+5, w-32, 15, 11, 700, colText, 0)
 
+	fs := int32(10)
+	if rowH < 14 {
+		fs = 9
+	}
 	yy := y + head
 	for _, r := range rows {
-		g.text(r.label, x+12, yy, 40, rowH-1, 10, 500, colHint, 0)
-		g.text(fitJoin(g, r.parts, w-64, 10), x+50, yy, w-62, rowH-1, 10, 500, colMuted2, 0)
+		g.text(r.label, x+12, yy, 40, rowH-1, fs, 500, colHint, 0)
+		g.text(fitJoin(g, r.parts, w-64, fs), x+50, yy, w-62, rowH-1, fs, 500, colMuted2, 0)
 		yy += rowH
 	}
 }
