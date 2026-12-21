@@ -33,7 +33,7 @@ Windows 上直接双击 `build.bat` 也行，版本号从 `VERSION` 读，上面
 
 ```
 cmd/framegrab/        入口
-internal/app/         Win32 窗口、GDI 绘制、布局、交互、业务
+internal/app/         Win32 窗口、GDI 绘制、布局、交互、业务（theme.go 配色/主题 token，theme_windows.go 系统主题与标题栏同步）
 internal/ffmpeg/      内嵌 ffmpeg 的释放与调用
 web/                  WebView2 时代的旧前端，1.7.0 起不再编译进 exe
 ```
