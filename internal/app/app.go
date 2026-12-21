@@ -7,10 +7,10 @@ import (
 	"bytes"
 	"fmt"
 	"os"
-	"strconv"
-	"strings"
 	"path/filepath"
 	"runtime"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -21,6 +21,7 @@ import (
 )
 
 const appTitle = "FrameGrab 视频抽帧"
+
 var winClass = "FrameGrabNativeWnd"
 
 var appVersion = "dev"
@@ -80,6 +81,7 @@ type hit struct {
 	R    rect
 	Cur  int32 // 0 箭头 1 手 2 文本
 	Data string
+	Tip  string // 非空表示悬停在这个区域时显示完整文本提示
 }
 
 type App struct {
@@ -133,32 +135,32 @@ type App struct {
 	seqNum int
 
 	// 队列
-	queue    []*QueueItem
-	queueRun bool
+	queue     []*QueueItem
+	queueRun  bool
 	queueStop int32
 
 	// 交互
-	hits     []hit
-	hover    string
-	press    string // 按下中的控件 id，松手清掉（给按钮做「按进去」的样子）
-	mouseX   int32
-	mouseY   int32
-	drag     string
-	dragDX   int32
-	scroll   int32
+	hits      []hit
+	hover     string
+	press     string // 按下中的控件 id，松手清掉（给按钮做「按进去」的样子）
+	mouseX    int32
+	mouseY    int32
+	drag      string
+	dragDX    int32
+	scroll    int32
 	scrollMax int32
-	hitOY    int32 // 生成命中区时的纵向滚动偏移，必须与绘制用的 g.oy 一致
-	hitClip    rect // 命中区裁剪框（网格视口），防止滚出视口的卡片盖住头部按钮
-	hitClipOn  bool
-	drawN    int32
-	caret    int32
-	focus    string
-	toast    string
-	toastAt  time.Time
-	busy     string // 正在跑的批量，空表示空闲
-	stopping bool   // 批量已请求取消，等 goroutine 收尾
-	progCur  int32
-	progMax  int32
+	hitOY     int32 // 生成命中区时的纵向滚动偏移，必须与绘制用的 g.oy 一致
+	hitClip   rect  // 命中区裁剪框（网格视口），防止滚出视口的卡片盖住头部按钮
+	hitClipOn bool
+	drawN     int32
+	caret     int32
+	focus     string
+	toast     string
+	toastAt   time.Time
+	busy      string // 正在跑的批量，空表示空闲
+	stopping  bool   // 批量已请求取消，等 goroutine 收尾
+	progCur   int32
+	progMax   int32
 
 	// 并发
 	mu        sync.Mutex
@@ -170,9 +172,9 @@ type App struct {
 	shotAt   time.Time
 	shotDone bool
 	// 自动演练：正常消息循环里跑一段交互再截图
-	livePath string
-	tickN    int
-	picking  bool
+	livePath    string
+	tickN       int
+	picking     bool
 	pendingOpen string
 
 	// 视图
@@ -185,9 +187,9 @@ type App struct {
 	ffReady    bool
 
 	// 异步
-	reqCh   chan frameReq
-	resCh   chan frameRes
-	sheetCh chan string
+	reqCh    chan frameReq
+	resCh    chan frameRes
+	sheetCh  chan string
 	sheetRes chan *sheetResult
 	repaint  chan struct{}
 }
@@ -400,6 +402,16 @@ func Run(version string, args []string) {
 			a.buf.free()
 		}
 		a.buf = newBitmap(a.W, a.H)
+		// 自动截图验证提示时，可指定悬停命中和鼠标逻辑坐标（FG_HOVER=tip:header:name FG_MOUSE=200,40）
+		if v := os.Getenv("FG_HOVER"); v != "" {
+			a.hover = v
+		}
+		if v := os.Getenv("FG_MOUSE"); v != "" {
+			var mx, my int
+			if _, err := fmt.Sscanf(v, "%d,%d", &mx, &my); err == nil {
+				a.mouseX, a.mouseY = int32(mx), int32(my)
+			}
+		}
 		if a.buf != nil {
 			g := newGfx(a.buf.dc, a.scale)
 			a.draw(g)
